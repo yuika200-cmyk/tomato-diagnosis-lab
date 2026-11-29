@@ -1,9 +1,10 @@
-"""Personal registered Teachable Machine model diagnostic preview.
+"""Compare original Teachable Machine classifiers and registered TFJS models.
 
-Uses only authenticated user's model_registrations rows (RLS) and a browser-side
-Teachable Machine image model. This is isolated from normal 3-model diagnosis,
-advice mapping, and saved diagnosis history.
+Registered models execute in a sandboxed iframe; original local models execute
+in Python. Comparison does not write diagnosis history.
 """
+from __future__ import annotations
+
 import base64
 import io
 import json
@@ -16,7 +17,8 @@ from PIL import Image, ImageOps
 import history_cloud
 from model_registry import validate_model_url
 
-_MODEL_TYPES = ("株全体", "葉", "実")
+MODEL_KEYS = {"株全体": "whole", "葉": "leaf", "実": "fruit"}
+MAX_IMAGE_BYTES = 10 * 1024 * 1024
 
 
 def _navigate(page):
@@ -25,122 +27,156 @@ def _navigate(page):
     st.rerun()
 
 
-def _iframe(model_url, image_bytes):
-    """Run TM TFJS exported model in the browser, never install/execute remote Python."""
-    img_b64 = base64.b64encode(image_bytes).decode("ascii")
-    safe_url = validate_model_url(model_url)
-    # JSON serialization ensures user-supplied registered data cannot inject JS.
-    model_js = json.dumps(safe_url)
-    img_js = json.dumps("data:image/jpeg;base64," + img_b64)
-    document = r"""<!DOCTYPE html>
-<html lang="ja"><head><meta charset="UTF-8">
+def _get_models():
+    """Get own/private and explicitly public models through user-scoped RLS.
+
+    Database RLS is the authority; never use admin/service-role credentials here.
+    """
+    try:
+        db = history_cloud.client()
+        user = history_cloud.user()
+        if db is None:
+            return [], "データベースに接続できません。"
+        cols = "id,name,model_type,model_url,user_id,is_public,created_at"
+        if user is not None:
+            # This query retrieves only the current user's private models and
+            # explicitly public models, provided Supabase RLS allows them.
+            rows = (db.table("model_registrations").select(cols)
+                    .or_(f"user_id.eq.{user.id},is_public.eq.true")
+                    .order("created_at", desc=True).execute().data or [])
+        else:
+            rows = (db.table("model_registrations").select(cols)
+                    .eq("is_public", True)
+                    .order("created_at", desc=True).execute().data or [])
+    except Exception:
+        return [], "モデル一覧を取得できません。Supabaseの公開設定・通信状況を確認してください。"
+
+    valid = []
+    for row in rows:
+        if row.get("model_type") not in MODEL_KEYS:
+            continue
+        try:
+            row["model_url"] = validate_model_url(row.get("model_url", ""))
+        except (ValueError, TypeError):
+            continue
+        if user is None and not row.get("is_public"):
+            continue
+        if user is not None and str(row.get("user_id")) != str(user.id) and not row.get("is_public"):
+            continue
+        valid.append(row)
+    return valid, None
+
+
+def _prepare_image(uploaded):
+    if uploaded.size > MAX_IMAGE_BYTES:
+        raise ValueError("画像は10MB以下にしてください。")
+    with Image.open(io.BytesIO(uploaded.getvalue())) as image:
+        image.load()
+        image = ImageOps.exif_transpose(image).convert("RGB")
+        if image.width * image.height > 25_000_000:
+            raise ValueError("画像が大きすぎます。")
+        image.thumbnail((1400, 1400), Image.Resampling.LANCZOS)
+        out = io.BytesIO()
+        image.save(out, format="JPEG", quality=85)
+        return out.getvalue()
+
+
+def _registered_results_iframe(model_url, image_bytes):
+    """TM.js executes client-side; user-supplied labels are output via textContent."""
+    model_js = json.dumps(validate_model_url(model_url))
+    image_js = json.dumps("data:image/jpeg;base64," + base64.b64encode(image_bytes).decode("ascii"))
+    html = r'''<!doctype html><html lang="ja"><head><meta charset="utf-8"/>
 <style>
-  body{margin:0;background:#fff;color:#173b2b;font-family:system-ui,-apple-system,sans-serif}
-  .box{padding:14px;border:1px solid #dbe9df;border-radius:12px}
-  h3{font-size:17px;margin:0 0 8px} p{font-size:13px;color:#596b60}
-  #photo{max-height:195px;max-width:100%;object-fit:contain;border-radius:8px}
-  .progress{height:10px;border-radius:12px;background:#eaf2ec;overflow:hidden;margin:4px 0 11px}
-  .fill{height:100%;background:#2f8f47;border-radius:12px}
-  .line{display:flex;justify-content:space-between;gap:12px;font-size:13px;line-height:1.5}
-  #state{font-size:14px;line-height:1.65} .muted{color:#7a857c;font-size:12px}
+body{font-family:system-ui,-apple-system,sans-serif;color:#173b2b;margin:0;background:#fff}
+.panel{border:1px solid #d9e6dd;border-radius:12px;padding:18px;min-height:280px}
+.title{font-size:16px;font-weight:800;margin:0 0 12px}
+#status{font-size:16px;font-weight:750;line-height:1.5;margin:12px 0}
+.line{display:flex;justify-content:space-between;gap:12px;font-size:13px;margin:10px 0 4px}
+.bar{height:10px;background:#e8f1ea;border-radius:8px;overflow:hidden}
+.fill{background:#2f8f47;height:100%;border-radius:8px}
+.note{font-size:12px;color:#6f7f73;line-height:1.5}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.3.1/dist/tf.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8/dist/teachablemachine-image.min.js"></script>
-</head><body><div class="box">
-<h3>登録モデルの判定結果</h3>
-<img id="photo" alt="判定する写真">
-<p id="state">AIモデルを読み込んでいます…</p><div id="scores"></div>
-<p class="muted">この画面の判定は登録モデルによるものです。標準診断の履歴やアドバイスには反映しません。</p>
-</div>
+</head><body><div class="panel"><div class="title">改善モデル</div>
+<div id="status">モデルを読み込んでいます…</div><div id="results"></div>
+<p class="note">表示される確率は、正解率や改善効果を保証するものではありません。</p></div>
 <script>
-const url = __MODEL_URL__;
-const photo = __IMAGE_DATA__;
-function el(tag, className, text){const x=document.createElement(tag);if(className)x.className=className;if(text!==undefined)x.textContent=text;return x;}
-async function run(){
- const state=document.getElementById('state');
- const img=document.getElementById('photo');
- img.src=photo;
- try {
-  if(!window.tmImage){throw Error('Teachable Machineの実行ライブラリを読み込めませんでした。');}
-  await new Promise((resolve,reject)=>{img.onload=resolve;img.onerror=()=>reject(Error('写真を読み込めませんでした。'));});
-  const model=await tmImage.load(url+'model.json', url+'metadata.json');
-  const results=await model.predict(img, false);
+const url=__URL__, photo=__PHOTO__;
+function node(tag,cls,content){let x=document.createElement(tag);if(cls)x.className=cls;if(content!==undefined)x.textContent=content;return x;}
+(async()=>{
+ const s=document.getElementById('status'), box=document.getElementById('results');
+ try{
+  if(!window.tmImage)throw Error('AIの読み込みライブラリを取得できません。');
+  const image=new Image();image.src=photo;
+  await new Promise((ok,bad)=>{image.onload=ok;image.onerror=()=>bad(Error('画像を読み込めません。'));});
+  const model=await tmImage.load(url+'model.json',url+'metadata.json');
+  const results=await model.predict(image,false);
+  if(!results.length)throw Error('分類結果がありません。');
   results.sort((a,b)=>b.probability-a.probability);
-  state.textContent='判定結果：'+results[0].className;
-  const scores=document.getElementById('scores');scores.replaceChildren();
-  for(const x of results){
-   const pct=Math.round(x.probability*1000)/10;
-   const line=el('div','line');line.append(el('span','',x.className),el('strong','',pct.toFixed(1)+'%'));
-   const outer=el('div','progress');const inner=el('div','fill');inner.style.width=pct+'%';outer.append(inner);
-   scores.append(line,outer);
+  s.textContent='判定：'+results[0].className;
+  for(const r of results){const pct=Math.max(0,Math.min(100,r.probability*100));
+   const line=node('div','line');line.append(node('span','',r.className),node('strong','',pct.toFixed(1)+'%'));
+   const bar=node('div','bar'),fill=node('div','fill');fill.style.width=pct+'%';bar.append(fill);box.append(line,bar);
   }
- }catch(e){state.textContent='診断できませんでした。モデルURLの公開設定や通信状況を確認してください。';
-   const help=el('p','muted',String(e && e.message || e));document.getElementById('scores').replaceChildren(help);
- }
-}
-run();
-</script></body></html>"""
-    document = document.replace('__MODEL_URL__',model_js).replace('__IMAGE_DATA__',img_js)
-    components.html(document, height=540, scrolling=True)
+ }catch(e){s.textContent='判定できませんでした。';box.append(node('p','note','公開モデルURLと通信環境を確認してください。'+String(e.message||e)));}
+})();
+</script></body></html>'''
+    html = html.replace("__URL__", model_js).replace("__PHOTO__", image_js)
+    components.html(html, height=380, scrolling=True)
 
 
-def show():
-    st.markdown('## 登録したモデルで診断する')
-    st.caption('自分が登録したTeachable Machineのモデルで写真を判定します。標準モデルには影響しません。')
-    try:
-        db, user = history_cloud.client(), history_cloud.user()
-    except Exception:
-        db, user = None, None
-    if db is None or user is None:
-        st.info('登録モデルの診断にはログインが必要です。')
-        if st.button('ログイン・登録へ',key='registered_model_login'):
-            _navigate('account')
-        if st.button('← AIモデルの改善へ戻る',key='registered_model_back_nologin'):
-            _navigate('model_improve')
+def show(predict_three_models):
+    st.markdown("## AIモデルの比較診断")
+    st.caption("同じ写真を元のモデルと改善モデルで診断し、結果の違いを確認します。")
+    models, error = _get_models()
+    if error:
+        st.error(error)
+    if not models:
+        st.info("比較できる登録モデルがありません。公開されたモデル、または自分が登録したモデルが必要です。")
+        if st.button("モデルを登録・管理する", key="compare_go_register"):
+            _navigate("model_registry")
+        if st.button("← AIモデルの改善へ戻る", key="compare_back_empty"):
+            _navigate("model_improve")
         return
-    try:
-        rows=(db.table('model_registrations')
-              .select('id,name,model_type,model_url,created_at')
-              .eq('user_id',str(user.id))
-              .order('created_at',desc=True).execute().data or [])
-    except Exception:
-        st.error('登録モデルを取得できませんでした。ログイン状態や通信を確認してください。')
-        if st.button('← 戻る',key='registered_model_back_error'):_navigate('model_improve')
-        return
-    valid=[]
-    for row in rows:
-        if row.get('model_type') not in _MODEL_TYPES:continue
-        try: row['model_url']=validate_model_url(row.get('model_url',''))
-        except (ValueError,TypeError):continue
-        valid.append(row)
-    if not valid:
-        st.info('使用できる登録モデルがまだありません。先にモデルを登録してください。')
-        if st.button('モデルを登録する',key='registered_model_to_registry'):_navigate('model_registry')
-        if st.button('← 戻る',key='registered_model_back_empty'):_navigate('model_improve')
-        return
-    choice=st.selectbox('診断に使用するモデル',range(len(valid)),
-        format_func=lambda i:f"{valid[i]['name']}（{valid[i]['model_type']}）",key='registered_selected_model')
-    model=valid[choice]
-    st.caption('診断対象：'+model['model_type']+'／モデル名：'+str(model['name']))
-    photo=st.file_uploader('診断するミニトマトの写真を選択',type=['jpg','jpeg','png','heic','heif'],key='registered_model_photo')
+
+    labels = []
+    for row in models:
+        visibility = "公開" if row.get("is_public") else "本人のみ"
+        labels.append(f"{row['name']}（{row['model_type']}・{visibility}）")
+    selected = st.selectbox("比較する改善モデル", range(len(models)), format_func=lambda i: labels[i], key="compare_model_select")
+    model = models[selected]
+    target = model["model_type"]
+    photo = st.file_uploader("比較するミニトマトの写真", type=["jpg", "jpeg", "png", "heic", "heif"], key="compare_photo")
+    st.caption("学習に使用していない写真で比較しましょう。JPG・PNG・HEIC／最大10MB")
     if photo is not None:
         try:
-            if photo.size>10*1024*1024:raise ValueError('画像は10MB以下にしてください。')
-            raw=photo.getvalue()
-            with Image.open(io.BytesIO(raw)) as im:
-                im.load()
-                rgb=ImageOps.exif_transpose(im).convert('RGB')
-                if rgb.width*rgb.height>25_000_000:raise ValueError('画像が大きすぎます。')
-                rgb.thumbnail((1400,1400),Image.Resampling.LANCZOS)
-                buf=io.BytesIO();rgb.save(buf,format='JPEG',quality=85)
-                jpeg=buf.getvalue()
-        except (OSError,ValueError) as exc:
-            st.warning('画像を確認できませんでした：'+str(exc));jpeg=None
+            jpeg = _prepare_image(photo)
+        except (ValueError, OSError) as exc:
+            st.warning("写真を確認できませんでした：" + str(exc))
+            jpeg = None
         if jpeg is not None:
-            if st.button('このモデルで診断する',type='primary',use_container_width=True,key='registered_model_run'):
-                st.session_state['registered_preview']={'id':str(model['id']),'photo':jpeg}
-            preview=st.session_state.get('registered_preview')
-            if preview and preview['id']==str(model['id']) and preview['photo']==jpeg:
-                _iframe(model['model_url'],jpeg)
-    if st.button('← AIモデルの改善へ戻る',key='registered_model_back'):
-        _navigate('model_improve')
+            st.image(jpeg, caption="比較に使用する写真", width=340)
+            if st.button("2つのモデルで比較する", type="primary", use_container_width=True, key="compare_run"):
+                st.session_state["compare_run_token"] = (str(model["id"]), jpeg)
+            if st.session_state.get("compare_run_token") == (str(model["id"]), jpeg):
+                st.markdown("### 比較結果")
+                left, right = st.columns(2, gap="medium")
+                with left:
+                    with st.container(border=True):
+                        st.markdown("**元のモデル**")
+                        try:
+                            # Use precisely the existing preprocessing/classifier;
+                            # '実' comparison works independently of user fruit selection.
+                            original = predict_three_models(io.BytesIO(jpeg), include_fruit=True)
+                            base = original[MODEL_KEYS[target]]
+                            st.markdown("**判定：** " + escape(str(base["label"])))
+                            st.caption(f"判定確率：{base['score']*100:.1f}%")
+                            st.progress(max(0.0, min(1.0, base["score"])))
+                        except Exception as exc:
+                            st.error("元のモデルを読み込めませんでした。モデルファイルを確認してください。")
+                with right:
+                    _registered_results_iframe(model["model_url"], jpeg)
+                st.info("判定が変わっただけでは精度向上とは言えません。実際の状態と照合し、複数の未学習画像で評価しましょう。")
+    if st.button("← AIモデルの改善へ戻る", key="compare_back"):
+        _navigate("model_improve")

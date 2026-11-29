@@ -163,6 +163,7 @@ def show():
         model_name = st.text_input("モデル名", max_chars=80, placeholder="例：葉の黄化を判定するモデル")
         model_type = st.selectbox("モデルの種類", MODEL_TYPES)
         model_url = st.text_input("Teachable MachineのモデルURL", placeholder="https://teachablemachine.withgoogle.com/models/.../")
+        visibility = st.radio("公開範囲", ["本人のみ", "公開"], horizontal=True, help="公開を選んだモデルは、ログインしていない人も閲覧・比較診断できます。")
         submitted = st.form_submit_button("モデルを登録する", type="primary", use_container_width=True)
 
     if submitted:
@@ -174,7 +175,8 @@ def show():
                 url = validate_model_url(model_url)
                 db.table(TABLE).insert({
                     "user_id": str(user.id), "name": name,
-                    "model_type": model_type, "model_url": url
+                    "model_type": model_type, "model_url": url,
+                    "is_public": visibility == "公開"
                 }).execute()
             except ValueError as exc:
                 st.warning(str(exc))
@@ -187,7 +189,7 @@ def show():
     st.markdown('<div class="model-reg-section">登録したモデル</div>', unsafe_allow_html=True)
     try:
         rows = (db.table(TABLE)
-                .select("id,name,model_type,model_url,created_at")
+                .select("id,name,model_type,model_url,created_at,is_public")
                 .eq("user_id", str(user.id))
                 .order("created_at", desc=True).execute().data or [])
     except Exception:
@@ -223,19 +225,20 @@ def show():
                         except (ValueError, TypeError):
                             st.caption("モデルURLを確認できませんでした。")
                         else:
-                            # HTMLリンクも併記して、ボタンがブラウザ環境で反応しない場合も開けるようにする。
-                            st.markdown(
-                                f'<a href="{escape(safe_url, quote=True)}" target="_blank" '
-                                'rel="noopener noreferrer" '
-                                'style="display:block;text-align:center;padding:11px 8px;'
-                                'color:#216b42;background:#ffffff;border:1px solid #b6d3bf;'
-                                'border-radius:9px;font-weight:750;text-decoration:none;">'
-                                'モデルを開く ↗</a>',
-                                unsafe_allow_html=True,
-                            )
-                            with st.expander("モデルURLを確認・コピー"):
-                                st.code(safe_url, language=None)
-                                st.caption("開けない場合はURLをコピーしてブラウザに貼り付けてください。")
+                            st.link_button("モデルを開く", safe_url, use_container_width=True)
+                        public_now = bool(row.get("is_public", False))
+                        if st.button(
+                            "非公開にする" if public_now else "公開する",
+                            key=f"reg_visibility_{row_id}", use_container_width=True,
+                            help="公開されたモデルは、ログインしていない人も診断に使用できます。",
+                        ):
+                            try:
+                                (db.table(TABLE).update({"is_public": not public_now})
+                                 .eq("id", row_id).eq("user_id", str(user.id)).execute())
+                            except Exception:
+                                st.error("公開設定を変更できませんでした。Supabaseの設定を確認してください。")
+                            else:
+                                st.rerun()
                         if st.button("削除", key=f"reg_delete_{row_id}", use_container_width=True):
                             st.session_state.registry_delete_id = row_id
                             st.rerun()

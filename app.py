@@ -3616,7 +3616,7 @@ elif st.session_state.page == "model_improve":
                 st.rerun()
 
     st.markdown('<div style="height:10px"></div>', unsafe_allow_html=True)
-    if st.button("登録したモデルで診断する", key="hub_registered_diagnosis", use_container_width=True):
+    if st.button("元のモデルと改善モデルを比較する", key="hub_registered_diagnosis", use_container_width=True):
         st.session_state.page = "registered_model_diagnosis"
         st.session_state.force_scroll_top = True
         st.rerun()
@@ -3629,7 +3629,7 @@ elif st.session_state.page == "model_improve":
     )
 
 elif st.session_state.page == "registered_model_diagnosis":
-    registered_model_diagnosis.show()
+    registered_model_diagnosis.show(predict_three_models)
 
 elif st.session_state.page == "model_choice":
     if st.session_state.get("force_scroll_top", False):
@@ -3742,5 +3742,6 @@ elif st.session_state.page == "training_gallery":
 # =========================================================
 elif st.session_state.page == "bulk_classifier":
     bulk_classifier.show(load_tm_model, load_tm_labels)
-# 全ページ共通の最下部ナビゲーション。各ページの内容の後に表示。
-bottom_back_button()
+# モデル登録・比較診断には各画面に戻るボタンがあるため重複表示しない。
+if st.session_state.page not in ("model_registry", "registered_model_diagnosis"):
+    bottom_back_button()
