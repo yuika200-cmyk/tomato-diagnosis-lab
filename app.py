@@ -21,6 +21,7 @@ import history_cloud
 import history_note_sync
 import auth_screen
 import model_registry
+import registered_model_diagnosis
 import training_gallery
 import bulk_classifier
 
@@ -2894,8 +2895,7 @@ elif st.session_state.page == "diagnosis_upload":
     # AIの結果を見る前に自己評価する。入力しなくても診断できる。
     # 選択肢は現在のAIモデルの分類名と対応させる。
     st.markdown('<div class="diagnosis-header-rule"></div>', unsafe_allow_html=True)
-    st.markdown('<div class="diagnosis-new-section">③ 自分で観察してみよう（任意）</div>'
-                '<div class="diagnosis-new-help">AIの結果を見る前に、植物の状態を予想してみましょう。分からなければそのままでOKです。</div>',
+    st.markdown('<div class="diagnosis-new-section">③ 自分で観察してみよう（任意）</div>',
                 unsafe_allow_html=True)
     self_options = {
         "whole": ["未選択", "良好", "葉が重なっている", "誘引必要"],
@@ -3576,12 +3576,12 @@ elif st.session_state.page == "model_improve":
       box-shadow:none!important;padding:12px!important;
     }
     .st-key-hub_original button,.st-key-hub_register button {
-      background:#236d45!important;color:#fff!important;border:1px solid #236d45!important;
+      background:#2f8f47!important;color:#fff!important;border:1px solid #2f8f47!important;
       font-size:14px!important;border-radius:9px!important;min-height:44px!important;
       box-shadow:none!important;
     }
     .st-key-hub_original button:hover,.st-key-hub_register button:hover {
-      background:#1a5736!important;color:#fff!important;
+      background:#26793d!important;color:#fff!important;
     }
     .hub-tm-note {color:#65756c;font-size:13px;text-align:center;margin-top:15px;}
     .hub-tm-link {color:#236d45!important;text-decoration:underline;text-underline-offset:3px;}
@@ -3615,12 +3615,21 @@ elif st.session_state.page == "model_improve":
                 st.session_state.force_scroll_top = True
                 st.rerun()
 
+    st.markdown('<div style="height:10px"></div>', unsafe_allow_html=True)
+    if st.button("登録したモデルで診断する", key="hub_registered_diagnosis", use_container_width=True):
+        st.session_state.page = "registered_model_diagnosis"
+        st.session_state.force_scroll_top = True
+        st.rerun()
+
     st.markdown(
         '<div class="hub-tm-note">新しくモデルを作成する場合：'
         '<a class="hub-tm-link" href="https://teachablemachine.withgoogle.com/train/image" '
         'target="_blank" rel="noopener noreferrer">Teachable Machineを開く ↗</a></div>',
         unsafe_allow_html=True,
     )
+
+elif st.session_state.page == "registered_model_diagnosis":
+    registered_model_diagnosis.show()
 
 elif st.session_state.page == "model_choice":
     if st.session_state.get("force_scroll_top", False):
