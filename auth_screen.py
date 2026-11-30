@@ -1,5 +1,6 @@
 """画面表示専用の認証UI。既存 history_cloud.py の認証処理を再利用する。"""
 import httpx
+import time
 import streamlit as st
 import history_cloud as auth
 
@@ -72,6 +73,16 @@ def show():
         min-height:30px !important;height:30px !important;font-size:13px !important;
         font-weight:500 !important;white-space:nowrap !important;
     }
+    [data-testid="stMainBlockContainer"]:has(.login-view-marker) .stLinkButton a {
+        background:#278c48 !important;background-image:none !important;
+        border:1px solid #278c48 !important;color:#fff !important;
+        border-radius:10px !important;box-shadow:none !important;
+        min-height:44px !important;font-size:15px !important;
+        font-weight:750 !important;text-decoration:none !important;
+    }
+    [data-testid="stMainBlockContainer"]:has(.login-view-marker) .stLinkButton a:hover {
+        background:#1f793c !important;border-color:#1f793c !important;color:#fff !important;
+    }
     </style>
     <div class="login-view-marker"></div>
     """,unsafe_allow_html=True)
@@ -108,13 +119,20 @@ def show():
         st.markdown(f'<div class="login-heading">{headings.get(view,"ログイン")}</div>',unsafe_allow_html=True)
         st.markdown(f'<div class="login-explain">{subtexts.get(view,subtexts["login"])}</div>',unsafe_allow_html=True)
         if view!='reset':
-            if st.button('Googleでログイン・登録',use_container_width=True,key='auth_google_start'):
+            # OAuth link is generated once, then reused during normal Streamlit reruns.
+            # Expire it before the server-side PKCE verifier expires (10 minutes).
+            created = st.session_state.get('history_google_url_created', 0)
+            if (not st.session_state.get('history_google_url')
+                    or time.monotonic() - created > 480):
                 try:
-                    st.session_state.history_google_url=auth._make_google_link()
+                    st.session_state.history_google_url = auth._make_google_link()
+                    st.session_state.history_google_url_created = time.monotonic()
                 except Exception as exc:
-                    auth._show_auth_error(exc)
+                    st.session_state.pop('history_google_url', None)
+                    st.caption('Googleログインを準備できませんでした。画面を更新してお試しください。')
             if st.session_state.get('history_google_url'):
-                st.link_button('Googleの認証画面へ進む',st.session_state.history_google_url,use_container_width=True)
+                st.link_button('Googleでログイン・登録', st.session_state.history_google_url,
+                               use_container_width=True)
             st.caption('またはメールアドレスで')
         if view=='login':
             with st.form('auth_login_form'):

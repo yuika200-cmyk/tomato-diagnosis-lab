@@ -284,8 +284,13 @@ def show_public():
                 .eq("is_public", True)
                 .order("created_at", desc=True)
                 .limit(100).execute().data or [])
-    except Exception:
-        st.error("公開モデルの一覧を読み込めませんでした。Supabaseの公開設定・接続を確認してください。")
+    except Exception as exc:
+        # Keep technical information in server logs rather than displaying it to visitors.
+        import logging
+        logging.getLogger(__name__).exception("Public model listing failed")
+        st.info("公開モデルを表示できませんでした。通信状況を確認し、もう一度お試しください。")
+        if st.button("一覧を再読み込み", key="public_models_retry", use_container_width=True):
+            st.rerun()
         rows = None
 
     if rows == []:
