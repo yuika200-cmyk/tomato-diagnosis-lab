@@ -3575,12 +3575,12 @@ elif st.session_state.page == "model_improve":
       border:1px solid #dce7df!important;border-radius:14px!important;background:#fff!important;
       box-shadow:none!important;padding:12px!important;
     }
-    .st-key-hub_original button,.st-key-hub_register button {
+    .st-key-hub_original button,.st-key-hub_register button,.st-key-hub_public button {
       background:#2f8f47!important;color:#fff!important;border:1px solid #2f8f47!important;
       font-size:14px!important;border-radius:9px!important;min-height:44px!important;
       box-shadow:none!important;
     }
-    .st-key-hub_original button:hover,.st-key-hub_register button:hover {
+    .st-key-hub_original button:hover,.st-key-hub_register button:hover,.st-key-hub_public button:hover {
       background:#26793d!important;color:#fff!important;
     }
     .hub-tm-note {color:#65756c;font-size:13px;text-align:center;margin-top:15px;}
@@ -3591,7 +3591,7 @@ elif st.session_state.page == "model_improve":
     <div class="hub-sub">AIモデルの学習・改善と登録ができます。</div>
     """, unsafe_allow_html=True)
 
-    left, right = st.columns(2, gap="medium")
+    left, middle, right = st.columns(3, gap="medium")
     with left:
         with st.container(border=True):
             st.markdown(
@@ -3603,15 +3603,26 @@ elif st.session_state.page == "model_improve":
                 st.session_state.page = "training_gallery"
                 st.session_state.force_scroll_top = True
                 st.rerun()
+    with middle:
+        with st.container(border=True):
+            st.markdown(
+                '<div class="hub-card-title">自分のモデルを管理する</div>'
+                '<div class="hub-card-sub">改善モデルの登録と、自分が登録したモデルの公開設定・削除ができます。</div>',
+                unsafe_allow_html=True,
+            )
+            if st.button("モデルを登録・管理する", key="hub_register", use_container_width=True):
+                st.session_state.page = "model_registry"
+                st.session_state.force_scroll_top = True
+                st.rerun()
     with right:
         with st.container(border=True):
             st.markdown(
-                '<div class="hub-card-title">モデルを登録・管理する</div>'
-                '<div class="hub-card-sub">Teachable Machineで作成したモデルを登録し、一覧から確認します。</div>',
+                '<div class="hub-card-title">公開モデルを見る</div>'
+                '<div class="hub-card-sub">ほかの利用者が公開したモデルを探して、比較診断に使用できます。</div>',
                 unsafe_allow_html=True,
             )
-            if st.button("モデルを登録・一覧を見る", key="hub_register", use_container_width=True):
-                st.session_state.page = "model_registry"
+            if st.button("公開されているモデルを見る", key="hub_public", use_container_width=True):
+                st.session_state.page = "public_models"
                 st.session_state.force_scroll_top = True
                 st.rerun()
 
@@ -3660,6 +3671,9 @@ elif st.session_state.page == "model_choice":
 # =========================================================
 elif st.session_state.page == "model_registry":
     model_registry.show()
+
+elif st.session_state.page == "public_models":
+    model_registry.show_public()
 
 elif st.session_state.page == "training_gallery":
     if st.session_state.get("force_scroll_top", False):
@@ -3752,5 +3766,7 @@ elif st.session_state.page == "training_gallery":
 elif st.session_state.page == "bulk_classifier":
     bulk_classifier.show(load_tm_model, load_tm_labels)
 # モデル登録・比較診断には各画面に戻るボタンがあるため重複表示しない。
-if st.session_state.page not in ("model_registry", "registered_model_diagnosis"):
-    bottom_back_button()
+if st.session_state.page not in ("model_registry", "public_models", "registered_model_diagnosis"):
+    # ログイン中のマイページには専用の「ホーム画面に戻る」がある。
+    if not (st.session_state.page == "account" and history_cloud.user() is not None):
+        bottom_back_button()

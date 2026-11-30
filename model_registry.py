@@ -142,7 +142,7 @@ def _styles():
 def show():
     _styles()
     st.markdown('''<div class="model-reg-title">AIモデルを登録する</div>
-    <div class="model-reg-subtitle">Teachable Machineで作成したモデルのURLを登録できます。</div>''',
+    <div class="model-reg-subtitle">自分が作成したモデルの登録・管理ができます。公開モデルは別の画面から確認できます。</div>''',
                 unsafe_allow_html=True)
 
     try:
@@ -186,7 +186,7 @@ def show():
                 st.success("モデルを登録しました。")
 
     st.divider()
-    st.markdown('<div class="model-reg-section">登録したモデル</div>', unsafe_allow_html=True)
+    st.markdown('<div class="model-reg-section">自分が登録したモデル</div>', unsafe_allow_html=True)
     try:
         rows = (db.table(TABLE)
                 .select("id,name,model_type,model_url,created_at,is_public")
@@ -220,12 +220,15 @@ def show():
                             f'{escape(format_registered_at(row.get("created_at", "")))}'
                             '</div>', unsafe_allow_html=True,
                         )
-                        try:
-                            safe_url = validate_model_url(row.get("model_url", ""))
-                        except (ValueError, TypeError):
-                            st.caption("モデルURLを確認できませんでした。")
-                        else:
-                            st.link_button("モデルを開く", safe_url, use_container_width=True)
+                        # Teachable Machineの外部ページを開く大きなボタンは置かない。
+                        # URLは管理・再編集が必要な人だけ確認できるようにする。
+                        with st.expander("モデルURLを確認・コピー", expanded=False):
+                            try:
+                                safe_url = validate_model_url(row.get("model_url", ""))
+                            except (ValueError, TypeError):
+                                st.caption("モデルURLを確認できませんでした。")
+                            else:
+                                st.code(safe_url, language=None)
                         public_now = bool(row.get("is_public", False))
                         if st.button(
                             "非公開にする" if public_now else "公開する",
@@ -261,4 +264,62 @@ def show():
 
     st.divider()
     if st.button("← 1ページ前に戻る", key="registry_back"):
+        _set_page("model_improve")
+
+
+# =========================================================
+# みんなが公開したモデル（登録・編集画面とは完全に分離）
+# =========================================================
+def show_public():
+    '''公開許可されたモデルだけを一覧表示。ログイン不要・書込み操作なし。'''
+    _styles()
+    st.markdown('''<div class="model-reg-title">公開されているAIモデル</div>
+    <div class="model-reg-subtitle">ほかの人が公開したモデルを確認して、元のAIモデルと比較できます。</div>''', unsafe_allow_html=True)
+    try:
+        db = history_cloud.client()
+        if db is None:
+            raise RuntimeError("database unavailable")
+        rows = (db.table(TABLE)
+                .select("id,name,model_type,created_at,is_public")
+                .eq("is_public", True)
+                .order("created_at", desc=True)
+                .limit(100).execute().data or [])
+    except Exception:
+        st.error("公開モデルの一覧を読み込めませんでした。Supabaseの公開設定・接続を確認してください。")
+        rows = None
+
+    if rows == []:
+        st.info("現在公開されているモデルはありません。")
+    elif rows is not None:
+        st.caption(f"公開モデル：{len(rows)}件" + ("（最新100件まで）" if len(rows) == 100 else ""))
+        for group_start in range(0, len(rows), 3):
+            columns = st.columns(3, gap="small")
+            for pos, col in enumerate(columns):
+                idx = group_start + pos
+                if idx >= len(rows):
+                    continue
+                row = rows[idx]
+                if not row.get("is_public"):
+                    continue
+                row_id = str(row.get("id", ""))
+                if not row_id:
+                    continue
+                with col:
+                    with st.container(border=True):
+                        st.markdown(
+                            '<span class="model-reg-card-marker"></span>'
+                            '<div class="model-reg-card-heading">'
+                            f'<span class="model-reg-name">{escape(str(row.get("name", "")))}</span>'
+                            f'<span class="model-reg-type">{escape(str(row.get("model_type", "")))}</span>'
+                            '</div>'
+                            '<div class="model-reg-date">'
+                            f'{escape(format_registered_at(row.get("created_at", "")))}'
+                            '</div>', unsafe_allow_html=True)
+                        st.caption("公開モデル")
+                        if st.button("このモデルで比較する", key=f"public_compare_{idx}",
+                                     use_container_width=True):
+                            st.session_state.compare_requested_model_id = row_id
+                            _set_page("registered_model_diagnosis")
+    st.divider()
+    if st.button("← AIモデルの改善へ戻る", key="public_models_back"):
         _set_page("model_improve")

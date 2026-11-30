@@ -182,6 +182,12 @@ def show(predict_three_models):
     for row in models:
         visibility = "公開" if row.get("is_public") else "本人のみ"
         labels.append(f"{row['name']}（{row['model_type']}・{visibility}）")
+    requested_id = st.session_state.pop("compare_requested_model_id", None)
+    if requested_id is not None:
+        for idx, row in enumerate(models):
+            if str(row.get("id")) == str(requested_id):
+                st.session_state.compare_model_select = idx
+                break
     selected = st.selectbox("比較する改善モデル", range(len(models)), format_func=lambda i: labels[i], key="compare_model_select")
     model = models[selected]
     target = model["model_type"]
