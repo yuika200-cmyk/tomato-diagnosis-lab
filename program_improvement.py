@@ -11,7 +11,7 @@
 import html
 import streamlit as st
 
-GREEN = "#3D8162"
+GREEN = "#0C6844"
 EXAMPLES = {
     "葉が重なっている": {"group": "全体", "advice": "葉に日光が当たるようにしましょう。"},
     "誘引必要": {"group": "全体", "advice": "株が倒れ気味なため、誘引をしましょう。"},
@@ -38,27 +38,81 @@ def _apply_styles():
 .pi-stepno {{display:inline-grid;place-items:center;background:#e9f3ec;color:{GREEN};border-radius:9px;width:33px;height:33px;flex-shrink:0;}}
 .pi-preview {{background:#f4f8f4;border:1px solid #e2ece3;border-radius:12px;padding:14px 17px;color:#31483a;}}
 .pi-small-note {{font-size:.86rem;color:#708075;}}
+/* 選択画面だけで使用するデザイン */
+.pi-main-title {font-size:2rem;font-weight:800;color:#073c30;margin:1.5rem 0 1rem;}
+.pi-desc {font-size:1rem;color:#25352f;margin-bottom:1rem;}
+.pi-card-title {display:flex;align-items:center;gap:.65rem;font-size:1.16rem;font-weight:780;color:#103b30;min-height:3.6rem;}
+.pi-circle {display:inline-grid;place-items:center;background:#e2f0e1;border-radius:100%;width:2.8rem;height:2.8rem;flex-shrink:0;font-size:1.35rem;}
+.pi-card-desc {min-height:3.9rem;font-size:.96rem;color:#293a31;margin:.8rem 0 1rem;}
 </style>
 """,
         unsafe_allow_html=True,
     )
 
 
-def show():
-    """本体 app.py から呼び出す画面。set_page_config は本体側で行う。"""
-    _apply_styles()
+def _nav(page):
+    st.session_state["pi_page"] = page
+    st.session_state.pop("pi_preview", None)
 
-    st.markdown(
-        f'<div class="pi-brand">🌱 AI生育診断アプリ '
-        '<span style="color:#93a299;font-size:.73rem;font-weight:500;margin-left:8px;">'
-        '学習用</span></div>',
-        unsafe_allow_html=True,
-    )
-    st.divider()
-    st.title("プログラムを改善しよう")
-    st.caption("診断結果に合った、より具体的なアドバイスを出せるプログラムに改善しましょう。")
+
+def _choose():
+    st.markdown('<div class="pi-main-title">プログラムを改善しよう</div>', unsafe_allow_html=True)
+    st.markdown('<p class="pi-desc">AIの診断結果に対するアドバイスを、より分かりやすく、役に立つものにしてみましょう。</p>', unsafe_allow_html=True)
     st.write("")
+    left, right = st.columns(2, gap="medium")
+    with left:
+        with st.container(border=True):
+            st.markdown('<div class="pi-card-title"><span class="pi-circle">①</span> アドバイスの内容を改善する</div>', unsafe_allow_html=True)
+            st.markdown('<p class="pi-card-desc">アドバイスの文章を、より具体的で分かりやすくします。</p>', unsafe_allow_html=True)
+            if st.button("① 内容を改善する  ❯", type="primary", use_container_width=True, key="pi_open_advice"):
+                _nav("advice")
+                st.rerun()
+    with right:
+        with st.container(border=True):
+            st.markdown('<div class="pi-card-title"><span class="pi-circle">②</span> 条件分岐を改善する</div>', unsafe_allow_html=True)
+            st.markdown('<p class="pi-card-desc">植物の状態に応じて、表示するアドバイスを変えます。</p>', unsafe_allow_html=True)
+            if st.button("② 条件分岐を改善する  ❯", type="primary", use_container_width=True, key="pi_open_condition"):
+                _nav("conditions")
+                st.rerun()
 
+
+def _back():
+    st.write("")
+    st.divider()
+    if st.button("‹ 改善方法を選ぶ画面に戻る", type="tertiary", key="pi_back"):
+        _nav("choose")
+        st.rerun()
+
+
+def _show_advice():
+    st.title("アドバイスの内容を改善する")
+    st.caption("診断結果に対するアドバイスを、より具体的で分かりやすい文章にしましょう。")
+    st.markdown('<div class="pi-step"><span class="pi-stepno">1</span>改善する診断結果を選ぼう</div>', unsafe_allow_html=True)
+    selected = st.selectbox("診断結果", list(EXAMPLES), format_func=lambda x: f"{x}（{EXAMPLES[x]['group']}）", key="pi_advice_selected")
+    st.markdown('<div class="pi-preview"><span class="pi-small-note">現在のアドバイス</span><br>' + html.escape(EXAMPLES[selected]["advice"]) + '</div>', unsafe_allow_html=True)
+    st.write("")
+    st.divider()
+    st.markdown('<div class="pi-step"><span class="pi-stepno">2</span>アドバイスを書き換えよう</div>', unsafe_allow_html=True)
+    revised = st.text_area("改善後のアドバイス", value=EXAMPLES[selected]["advice"], height=115, key="pi_advice_text_"+selected)
+    st.write("")
+    st.divider()
+    st.markdown('<div class="pi-step"><span class="pi-stepno">3</span>改善した結果を確認しよう</div>', unsafe_allow_html=True)
+    if st.button("▶ 表示を確認する", type="primary", use_container_width=True, key="pi_advice_run"):
+        st.session_state["pi_advice_preview"] = (selected, revised)
+    if "pi_advice_preview" in st.session_state:
+        result, advice = st.session_state["pi_advice_preview"]
+        with st.container(border=True):
+            st.markdown("**🌿 AI診断結果（表示例）**")
+            st.caption(f"診断：{result}")
+            st.markdown("**栽培アドバイス**")
+            st.write(advice)
+        st.caption("※ 学習用の表示例です。本番のアプリやAIモデルは変更しません。")
+    _back()
+
+
+def _show_conditions():
+    st.title("条件分岐を改善する")
+    st.caption("植物の状態に応じて、表示するアドバイスを変えてみましょう。")
     st.markdown('<div class="pi-step"><span class="pi-stepno">1</span>改善する診断結果を選ぼう</div>', unsafe_allow_html=True)
     st.write("どのような診断結果が出たときのアドバイスを改善しますか？")
     selected = st.selectbox(
@@ -145,12 +199,19 @@ def show():
             st.write(yes if (obs == "条件に当てはまる" or cond == "追加条件なし") else no)
         st.caption("※ 学習用の模擬実行です。写真をAIで再診断したり、本番のアプリを書き換えたりはしません。")
 
-    st.write("")
-    st.markdown(
-        '<div class="pi-small-note" style="text-align:center;margin-top:1.3rem;">'
-        '‹ ホームに戻る（本体アプリ側の画面遷移に接続）</div>',
-        unsafe_allow_html=True,
-    )
+    _back()
+
+
+def show():
+    """app.py 側の program_improvement.show() から呼び出す。"""
+    _apply_styles()
+    page = st.session_state.get("pi_page", "choose")
+    if page == "advice":
+        _show_advice()
+    elif page == "conditions":
+        _show_conditions()
+    else:
+        _choose()
 
 
 if __name__ == "__main__":
