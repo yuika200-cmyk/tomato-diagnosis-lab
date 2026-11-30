@@ -22,6 +22,7 @@ import history_note_sync
 import auth_screen
 import model_registry
 import registered_model_diagnosis
+import program_improvement
 import training_gallery
 import bulk_classifier
 
@@ -2615,9 +2616,11 @@ if st.session_state.page == "home":
             st.markdown('<div class="compact-home-card-title">② プログラムを改善する</div>'
                         '<div class="compact-home-card-desc">診断結果に応じた条件分岐やアドバイスを変更します。</div>',
                         unsafe_allow_html=True)
-            st.button("プログラムの改善へ（準備中）", use_container_width=True,
-                      key="home_program_pending", disabled=True)
-            st.caption("教材用の編集画面は今後追加します。")
+            if st.button("プログラムの改善へ", use_container_width=True,
+                         key="home_open_program_improvement"):
+                st.session_state.page = "program_improvement"
+                st.session_state.force_scroll_top = True
+                st.rerun()
 
     with st.expander("GitHub・アプリの開発に参加する"):
         st.link_button("ソースコードを見る", "https://github.com/yuika200-cmyk/tomato-diagnosis-lab",
@@ -3560,6 +3563,15 @@ elif st.session_state.page == "history_detail":
                         st.rerun()
 
 
+
+# =========================================================
+# 授業用：条件分岐を改善する練習画面
+# =========================================================
+elif st.session_state.page == "program_improvement":
+    if st.session_state.get("force_scroll_top", False):
+        force_scroll_top()
+        st.session_state.force_scroll_top = False
+    program_improvement.show()
 
 # =========================================================
 # AIモデル改善：3つの入口をわかりやすく配置
