@@ -89,10 +89,11 @@ def _registered_results_iframe(model_url, image_bytes):
     html = r'''<!doctype html><html lang="ja"><head><meta charset="utf-8"/>
 <style>
 *{box-sizing:border-box}body{font-family:system-ui,-apple-system,sans-serif;color:#173b2b;margin:0;background:#fff}
-.panel{border:1px solid #d9e6dd;border-radius:12px;padding:17px;min-height:260px}
+.panel{border:1px solid #d9e6dd;border-radius:12px;padding:17px;min-height:246px}
 .head{font-size:14px;font-weight:800;color:#657d6c;margin-bottom:12px}
 .label{font-size:12px;color:#60756a;margin:10px 0 4px}
-#status{font-size:22px;font-weight:800;line-height:1.5;overflow-wrap:anywhere}
+#status{font-size:25px;font-weight:800;line-height:1.45;overflow-wrap:anywhere;margin:4px 0 12px}
+.score{font-size:13px;color:#6b7d72;margin-bottom:16px}details{border-top:1px solid #e4eee6;padding-top:10px;margin-top:12px}summary{cursor:pointer;font-size:12px;color:#506c5a}
 .line{display:flex;justify-content:space-between;gap:12px;font-size:12px;margin:12px 0 5px}
 .bar{height:8px;background:#e8f1ea;border-radius:8px;overflow:hidden}
 .fill{background:#4b9b68;height:100%;border-radius:8px}
@@ -101,8 +102,8 @@ def _registered_results_iframe(model_url, image_bytes):
 <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.3.1/dist/tf.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8/dist/teachablemachine-image.min.js"></script>
 </head><body><div class="panel"><div class="head">改善モデル</div>
-<div class="label">AIの判定</div><div id="status">モデルを読み込んでいます…</div>
-<div id="results"></div><div class="note">表示された数値はモデルの予測確率です。正解率ではありません。</div></div>
+<div class="label">判定結果</div><div id="status">モデルを読み込んでいます…</div>
+<div id="score" class="score"></div><details><summary>各分類の予測確率を見る</summary><div id="results"></div></details></div>
 <script>
 const url=__URL__, photo=__PHOTO__;
 function node(tag,cls,content){let x=document.createElement(tag);if(cls)x.className=cls;if(content!==undefined)x.textContent=content;return x;}
@@ -115,6 +116,7 @@ const results=await model.predict(image,false);
 if(!results.length)throw Error('分類結果がありません。');
 results.sort((a,b)=>b.probability-a.probability);
 s.textContent=results[0].className;
+document.getElementById('score').textContent='予測確率 '+(results[0].probability*100).toFixed(1)+'%';
 for(const r of results){const pct=Math.max(0,Math.min(100,r.probability*100));
 const line=node('div','line');line.append(node('span','',r.className),node('strong','',pct.toFixed(1)+'%'));
 const bar=node('div','bar'),fill=node('div','fill');fill.style.width=pct+'%';bar.append(fill);box.append(line,bar);}
@@ -122,7 +124,7 @@ const bar=node('div','bar'),fill=node('div','fill');fill.style.width=pct+'%';bar
 })();
 </script></body></html>'''
     html = html.replace("__URL__", model_js).replace("__PHOTO__", photo_js)
-    components.html(html, height=380, scrolling=True)
+    components.html(html, height=290, scrolling=True)
 
 
 def _observed_labels(model_key):
@@ -147,9 +149,9 @@ def _preview_photo(jpeg):
     """HTML photo preview avoids project-wide CSS breaking Streamlit st.image."""
     encoded = base64.b64encode(jpeg).decode("ascii")
     st.markdown(
-        '<div style="max-width:270px">'
+        '<div style="max-width:390px;margin:0 auto">'
         '<img alt="比較に使うミニトマトの写真" '
-        'style="width:100%;height:auto;max-height:240px;object-fit:contain;'
+        'style="width:100%;height:auto;max-height:330px;object-fit:contain;'
         'border-radius:12px;border:1px solid #d7e4db;display:block" '
         f'src="data:image/jpeg;base64,{encoded}" />'
         '</div>', unsafe_allow_html=True)
@@ -166,6 +168,12 @@ def _page_style():
     .compare-heading {font-size:clamp(25px,3vw,30px); font-weight:850;
       line-height:1.4;color:#173b2b;margin:0 0 6px}
     .compare-subtitle {font-size:14px;color:#687c70;margin-bottom:18px}
+    .compare-step {font-size:17px;font-weight:760;color:#234b35;margin-top:5px;margin-bottom:8px}
+    .compare-muted {font-size:12px;color:#738479;margin-top:4px}
+    .compare-result-title {font-size:18px;font-weight:800;margin:10px 0 0;color:#234b35}
+    .compare-prediction {font-size:25px;font-weight:850;line-height:1.35;color:#173b2b;margin:10px 0}
+    .compare-prob {font-size:13px;color:#687c70;margin-top:10px}
+
     div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
       [data-testid="stFileUploader"] section,
     div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
@@ -256,23 +264,29 @@ def show(predict_three_models):
                 break
     if st.session_state.get("compare_model_select", 0) not in range(len(models)):
         st.session_state.compare_model_select = 0
-    selected = st.selectbox("比較する改善モデル", range(len(models)), format_func=lambda i: labels[i], key="compare_model_select")
+    st.markdown('<div class="compare-step">① 比較するAIモデルを選ぶ</div>', unsafe_allow_html=True)
+    selected = st.selectbox(
+        "比較する改善モデル", range(len(models)), format_func=lambda i: labels[i],
+        key="compare_model_select", label_visibility="collapsed",
+    )
     model = models[selected]
     target = model["model_type"]
-    st.caption(f"今回比較する項目：**{target}**（元の{target}モデルと改善した{target}モデル）")
+    st.caption(f"元の「{target}」モデルと、選んだ改善モデルを比較します。")
+    st.divider()
 
-    # Image persists between reruns, and the uploader disappears once uploaded.
-    st.markdown("**比較するミニトマトの写真**")
+    st.markdown('<div class="compare-step">② ミニトマトの写真を選ぶ</div>', unsafe_allow_html=True)
     st.session_state.setdefault("compare_photo_counter", 0)
     st.session_state.setdefault("compare_saved_jpeg", None)
     jpeg = st.session_state.compare_saved_jpeg
     if jpeg is None:
-        photo = st.file_uploader(
-            "比較する写真を選択", type=["jpg", "jpeg", "png", "heic", "heif"],
-            key=f"compare_photo_{st.session_state.compare_photo_counter}",
-            label_visibility="collapsed",
-        )
-        st.caption("学習に使用していない写真を選びましょう。JPG・PNG・HEIC／最大10MB")
+        _, center, _ = st.columns([1, 2.5, 1])
+        with center:
+            photo = st.file_uploader(
+                "比較する写真を選択", type=["jpg", "jpeg", "png", "heic", "heif"],
+                key=f"compare_photo_{st.session_state.compare_photo_counter}",
+                label_visibility="collapsed",
+            )
+            st.caption("JPG・PNG・HEIC／最大10MB")
         if photo is not None:
             try:
                 st.session_state.compare_saved_jpeg = _prepare_image(photo)
@@ -281,65 +295,62 @@ def show(predict_three_models):
             except (ValueError, OSError) as exc:
                 st.warning("写真を確認できませんでした：" + str(exc))
     else:
-        photo_col, action_col = st.columns([1, 2], gap="medium")
-        with photo_col:
-            _preview_photo(jpeg)
-        with action_col:
-            st.markdown("**写真を選択しました**")
-            st.caption("この写真を元のモデル・改善モデルの両方で診断します。")
-            if st.button("写真を変更する", key="compare_change_photo"):
+        _preview_photo(jpeg)
+        st.markdown('<p style="text-align:center;color:#3b8960;font-size:13px;margin:8px 0 2px">✓ 写真を選択しました</p>', unsafe_allow_html=True)
+        _a, center, _b = st.columns([1.25, 1.1, 1.25])
+        with center:
+            if st.button("写真を変更する", key="compare_change_photo", use_container_width=True):
                 st.session_state.compare_saved_jpeg = None
                 st.session_state.compare_photo_counter += 1
                 st.session_state.pop("compare_run_token", None)
                 st.rerun()
 
-        # Human evaluation is independent of the model's predictions.
-        st.markdown("**実際の植物はどのような状態ですか？（任意）**")
+        st.divider()
+        st.markdown('<div class="compare-step">③ 実際の植物の状態を選ぶ（任意）</div>', unsafe_allow_html=True)
         observed_options = ["分からない"] + _observed_labels(MODEL_KEYS[target]) + ["その他・分類に当てはまらない"]
         observed = st.selectbox(
             "写真を観察して選択", observed_options,
             key=f"compare_observed_{MODEL_KEYS[target]}", label_visibility="collapsed",
         )
-        st.caption("AIの結果だけで判断せず、写真や栽培記録をもとに考えましょう。")
+        st.caption("写真を観察して考えた状態を選んでください。")
 
         run_key = (str(model["id"]), jpeg)
-        if st.button("2つのモデルで比較する", type="primary", use_container_width=True, key="compare_run"):
+        if st.button("2つのAIで比較する", type="primary", use_container_width=True, key="compare_run"):
             st.session_state.compare_run_token = run_key
         if st.session_state.get("compare_run_token") == run_key:
+            st.divider()
             st.markdown("### 比較結果")
-            st.caption(f"比較項目：{target}　｜　改善前と改善後のAI判定")
+            st.caption(f"比較項目：{target}　｜　同じ写真を2つのAIで判定")
             left, right = st.columns(2, gap="medium")
             baseline_label = None
             with left:
                 with st.container(border=True):
-                    st.markdown("**元のモデル（改善前）**")
-                    st.caption("AIの判定")
+                    st.markdown("**元のAIモデル（改善前）**")
+                    st.caption("判定結果")
                     try:
                         prediction = predict_three_models(io.BytesIO(jpeg), include_fruit=(target == "実"))
                         baseline = prediction[MODEL_KEYS[target]]
                         baseline_label = str(baseline["label"])
                         pct = float(baseline["score"]) * 100
-                        st.markdown(f"#### {escape(baseline_label)}")
-                        st.caption(f"予測確率：{pct:.1f}%")
-                        st.progress(max(0.0, min(1.0, pct / 100)))
+                        st.markdown(f'<div class="compare-prediction">{escape(baseline_label)}</div>', unsafe_allow_html=True)
+                        st.markdown(f'<div class="compare-prob">予測確率 {pct:.1f}%</div>', unsafe_allow_html=True)
                     except Exception:
-                        st.error("元のモデルで判定できませんでした。モデルファイルを確認してください。")
+                        st.error("元のモデルで判定できませんでした。")
             with right:
                 _registered_results_iframe(model["model_url"], jpeg)
-            if observed != "分からない":
-                if observed == "その他・分類に当てはまらない":
-                    st.info("この写真の状態は既存の分類に当てはまりません。判定結果を観察と照らし合わせて検討しましょう。")
-                elif baseline_label is not None:
-                    match = baseline_label == observed
-                    st.info(
-                        f"観察した状態：{observed}。元のモデルの判定は"
-                        + ("観察結果と一致しています。" if match else "観察結果と一致していません。")
-                        + " 改善モデルについても、右側の判定と比べてみましょう。"
-                    )
-            else:
-                st.info("写真の観察結果と2つのAI判定を見比べましょう。")
-            st.caption("予測確率の高さや、1枚の写真での一致だけでは精度向上とは言えません。別の未学習画像でも確認しましょう。")
+            if observed == "分からない":
+                st.info("写真の実際の状態と、2つの判定結果を見比べてみましょう。")
+            elif observed == "その他・分類に当てはまらない":
+                st.info("観察した状態は選択肢にありません。写真と2つの判定を見比べてみましょう。")
+            elif baseline_label is not None:
+                match = baseline_label == observed
+                st.info(
+                    f"観察した状態：{observed}。元のモデルの判定は観察結果と"
+                    + ("一致しています。" if match else "一致していません。")
+                    + " 改善モデルの判定とも比べてみましょう。"
+                )
+            st.caption("※予測確率は正解率ではありません。モデルの改善は、複数の未学習写真でも確認しましょう。")
             if target == "実":
-                st.caption("実が写っている写真で比較してください。実がない場合の判定は参考にできません。")
+                st.caption("実が写っている写真で比較してください。")
     if st.button("← 1ページ前に戻る", key="compare_back"):
         _navigate("model_improve")
