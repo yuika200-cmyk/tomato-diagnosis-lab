@@ -126,14 +126,52 @@ function node(tag,cls,content){let x=document.createElement(tag);if(cls)x.classN
     components.html(html, height=380, scrolling=True)
 
 
+def _page_style():
+    """Limit comparison screen styles to this page, without altering normal diagnosis."""
+    st.markdown("""
+    <style>
+    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker) {
+      max-width: 990px !important;
+      padding-top: 1.0rem !important;
+    }
+    .compare-page-marker {display:none}
+    .compare-heading {font-size:clamp(25px,3vw,30px); font-weight:850;
+      line-height:1.4;color:#173b2b;margin:0 0 6px}
+    .compare-subtitle {font-size:14px;color:#687c70;margin-bottom:18px}
+    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
+      [data-testid="stFileUploader"] section,
+    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
+      [data-testid="stFileUploaderDropzone"] {
+       min-height:135px !important; padding:15px !important;
+    }
+    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
+      [data-testid="stFileUploaderDropzone"]::before {
+       content:"写真を選択してください" !important;
+       font-size:15px !important;
+    }
+    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
+      [data-testid="stFileUploaderDropzone"]::after {content:"JPG・PNG・HEIC／最大10MB" !important}
+    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
+      div[data-testid="stButton"] button {min-height:43px !important;font-size:15px !important}
+    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
+      .st-key-compare_change_photo button,
+    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
+      .st-key-compare_back button {background:transparent !important;background-image:none !important;
+        border:1px solid #d6e2d9 !important;box-shadow:none !important;color:#60796b !important;}
+    </style>
+    <span class="compare-page-marker"></span>
+    """, unsafe_allow_html=True)
+
+
 def show(predict_three_models):
-    st.markdown("## AIモデルの比較診断")
-    st.caption("同じ写真を元のモデルと改善モデルで診断し、結果の違いを確認します。")
+    _page_style()
+    st.markdown('<div class="compare-heading">AIモデルの比較診断</div>', unsafe_allow_html=True)
+    st.markdown('<div class="compare-subtitle">同じ写真を元のモデルと改善モデルで診断し、結果の違いを確認します。</div>', unsafe_allow_html=True)
     models, error = _get_models()
     if error:
         st.error(error)
     if not models:
-        st.info("比較できる登録モデルがありません。公開されたモデル、または自分が登録したモデルが必要です。")
+        st.info("比較できる登録モデルがありません。公開モデルか、自分が登録したモデルが必要です。")
         if st.button("モデルを登録・管理する", key="compare_go_register"):
             _navigate("model_registry")
         if st.button("← AIモデルの改善へ戻る", key="compare_back_empty"):
@@ -147,36 +185,63 @@ def show(predict_three_models):
     selected = st.selectbox("比較する改善モデル", range(len(models)), format_func=lambda i: labels[i], key="compare_model_select")
     model = models[selected]
     target = model["model_type"]
-    photo = st.file_uploader("比較するミニトマトの写真", type=["jpg", "jpeg", "png", "heic", "heif"], key="compare_photo")
-    st.caption("学習に使用していない写真で比較しましょう。JPG・PNG・HEIC／最大10MB")
-    if photo is not None:
-        try:
-            jpeg = _prepare_image(photo)
-        except (ValueError, OSError) as exc:
-            st.warning("写真を確認できませんでした：" + str(exc))
-            jpeg = None
-        if jpeg is not None:
-            st.image(jpeg, caption="比較に使用する写真", width=340)
-            if st.button("2つのモデルで比較する", type="primary", use_container_width=True, key="compare_run"):
-                st.session_state["compare_run_token"] = (str(model["id"]), jpeg)
-            if st.session_state.get("compare_run_token") == (str(model["id"]), jpeg):
-                st.markdown("### 比較結果")
-                left, right = st.columns(2, gap="medium")
-                with left:
-                    with st.container(border=True):
-                        st.markdown("**元のモデル**")
-                        try:
-                            # Use precisely the existing preprocessing/classifier;
-                            # '実' comparison works independently of user fruit selection.
-                            original = predict_three_models(io.BytesIO(jpeg), include_fruit=True)
-                            base = original[MODEL_KEYS[target]]
-                            st.markdown("**判定：** " + escape(str(base["label"])))
-                            st.caption(f"判定確率：{base['score']*100:.1f}%")
-                            st.progress(max(0.0, min(1.0, base["score"])))
-                        except Exception as exc:
-                            st.error("元のモデルを読み込めませんでした。モデルファイルを確認してください。")
-                with right:
-                    _registered_results_iframe(model["model_url"], jpeg)
-                st.info("判定が変わっただけでは精度向上とは言えません。実際の状態と照合し、複数の未学習画像で評価しましょう。")
+
+    st.markdown("**比較するミニトマトの写真**")
+    # Keep a validated compressed photo in session state. Once uploaded,
+    # replace the large uploader with a clean photo preview.
+    if "compare_photo_counter" not in st.session_state:
+        st.session_state.compare_photo_counter = 0
+    if "compare_saved_jpeg" not in st.session_state:
+        st.session_state.compare_saved_jpeg = None
+
+    jpeg = st.session_state.compare_saved_jpeg
+    if jpeg is None:
+        photo = st.file_uploader(
+            "比較する写真を選択", type=["jpg", "jpeg", "png", "heic", "heif"],
+            key=f"compare_photo_{st.session_state.compare_photo_counter}",
+            label_visibility="collapsed",
+        )
+        st.caption("学習に使用していない写真で比較しましょう。JPG・PNG・HEIC／最大10MB")
+        if photo is not None:
+            try:
+                st.session_state.compare_saved_jpeg = _prepare_image(photo)
+                st.session_state.pop("compare_run_token", None)
+                st.rerun()
+            except (ValueError, OSError) as exc:
+                st.warning("写真を確認できませんでした：" + str(exc))
+    else:
+        pic, controls = st.columns([1, 2], gap="medium")
+        with pic:
+            # PIL object, rather than raw JPEG bytes, for reliable Streamlit rendering.
+            with Image.open(io.BytesIO(jpeg)) as image:
+                st.image(image.copy(), caption="比較に使用する写真", use_container_width=True)
+        with controls:
+            st.success("写真を選択しました。")
+            st.caption("選択した写真を2つのモデルで比較します。")
+            if st.button("写真を変更する", key="compare_change_photo"):
+                st.session_state.compare_saved_jpeg = None
+                st.session_state.compare_photo_counter += 1
+                st.session_state.pop("compare_run_token", None)
+                st.rerun()
+
+        if st.button("2つのモデルで比較する", type="primary", use_container_width=True, key="compare_run"):
+            st.session_state["compare_run_token"] = (str(model["id"]), jpeg)
+        if st.session_state.get("compare_run_token") == (str(model["id"]), jpeg):
+            st.markdown("### 比較結果")
+            left, right = st.columns(2, gap="medium")
+            with left:
+                with st.container(border=True):
+                    st.markdown("**元のモデル**")
+                    try:
+                        original = predict_three_models(io.BytesIO(jpeg), include_fruit=True)
+                        base = original[MODEL_KEYS[target]]
+                        st.markdown("**判定：** " + escape(str(base["label"])))
+                        st.caption(f"判定確率：{base['score']*100:.1f}%")
+                        st.progress(max(0.0, min(1.0, base["score"])))
+                    except Exception:
+                        st.error("元のモデルを読み込めませんでした。モデルファイルを確認してください。")
+            with right:
+                _registered_results_iframe(model["model_url"], jpeg)
+            st.info("判定が変化しただけでは精度向上とは言えません。実際の状態と照合し、複数の未学習画像で評価しましょう。")
     if st.button("← AIモデルの改善へ戻る", key="compare_back"):
         _navigate("model_improve")
