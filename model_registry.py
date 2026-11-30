@@ -1,381 +1,320 @@
-"""Personal Teachable Machine model URL registry.
+"""Compare original Teachable Machine classifiers and registered TFJS models.
 
-Requires the existing public.model_registrations table and RLS policies.
-Does not replace or execute registered models in the standard diagnosis.
+Registered models execute in a sandboxed iframe; original local models execute
+in Python. Comparison does not write diagnosis history.
 """
 from __future__ import annotations
 
-import re
-from datetime import datetime, timezone
-from zoneinfo import ZoneInfo
+import base64
+import io
+import json
+from pathlib import Path
 from html import escape
-from urllib.parse import urlsplit, urlunsplit
 
 import streamlit as st
-from supabase import create_client
-import logging
+import streamlit.components.v1 as components
+from PIL import Image, ImageOps
+
 import history_cloud
+from model_registry import validate_model_url
 
-TABLE = "model_registrations"
-MODEL_TYPES = ("株全体", "葉", "実")
-_MODEL_ID_RE = re.compile(r"^/models/([A-Za-z0-9_-]+)/?$")
-
-
-def validate_model_url(value: str) -> str:
-    """Validate a public Teachable Machine model URL; never accept arbitrary hosts."""
-    parsed = urlsplit(str(value or "").strip())
-    if parsed.scheme != "https" or parsed.hostname != "teachablemachine.withgoogle.com":
-        raise ValueError("Teachable MachineのモデルURLを入力してください。")
-    if parsed.username or parsed.password or parsed.port or parsed.query or parsed.fragment:
-        raise ValueError("モデルURLに余分な情報が含まれています。")
-    match = _MODEL_ID_RE.fullmatch(parsed.path)
-    if not match:
-        raise ValueError("モデルURLの形式を確認してください。例：https://teachablemachine.withgoogle.com/models/xxxx/")
-    return urlunsplit(("https", "teachablemachine.withgoogle.com", f"/models/{match.group(1)}/", "", ""))
+MODEL_KEYS = {"株全体": "whole", "葉": "leaf", "実": "fruit"}
+MAX_IMAGE_BYTES = 10 * 1024 * 1024
 
 
-def format_registered_at(value: str) -> str:
-    """Supabase UTC timestamp -> Japan local date and time."""
-    if not value:
-        return "登録日時：不明"
-    try:
-        raw = str(value).strip()
-        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        dt = dt.astimezone(ZoneInfo("Asia/Tokyo"))
-        return f"登録：{dt.year}年{dt.month}月{dt.day}日 {dt:%H:%M}"
-    except (ValueError, TypeError, OverflowError):
-        return "登録日時：不明"
-
-
-def _set_page(page: str):
+def _navigate(page):
     st.session_state.page = page
     st.session_state.force_scroll_top = True
     st.rerun()
 
 
-def _styles():
+def _get_models():
+    """Get own/private and explicitly public models through user-scoped RLS.
+
+    Database RLS is the authority; never use admin/service-role credentials here.
+    """
+    try:
+        db = history_cloud.client()
+        user = history_cloud.user()
+        if db is None:
+            return [], "データベースに接続できません。"
+        cols = "id,name,model_type,model_url,user_id,is_public,created_at"
+        if user is not None:
+            # This query retrieves only the current user's private models and
+            # explicitly public models, provided Supabase RLS allows them.
+            rows = (db.table("model_registrations").select(cols)
+                    .or_(f"user_id.eq.{user.id},is_public.eq.true")
+                    .order("created_at", desc=True).execute().data or [])
+        else:
+            rows = (db.table("model_registrations").select(cols)
+                    .eq("is_public", True)
+                    .order("created_at", desc=True).execute().data or [])
+    except Exception:
+        return [], "モデル一覧を取得できません。Supabaseの公開設定・通信状況を確認してください。"
+
+    valid = []
+    for row in rows:
+        if row.get("model_type") not in MODEL_KEYS:
+            continue
+        try:
+            row["model_url"] = validate_model_url(row.get("model_url", ""))
+        except (ValueError, TypeError):
+            continue
+        if user is None and not row.get("is_public"):
+            continue
+        if user is not None and str(row.get("user_id")) != str(user.id) and not row.get("is_public"):
+            continue
+        valid.append(row)
+    return valid, None
+
+
+def _prepare_image(uploaded):
+    if uploaded.size > MAX_IMAGE_BYTES:
+        raise ValueError("画像は10MB以下にしてください。")
+    with Image.open(io.BytesIO(uploaded.getvalue())) as image:
+        image.load()
+        image = ImageOps.exif_transpose(image).convert("RGB")
+        if image.width * image.height > 25_000_000:
+            raise ValueError("画像が大きすぎます。")
+        image.thumbnail((1400, 1400), Image.Resampling.LANCZOS)
+        out = io.BytesIO()
+        image.save(out, format="JPEG", quality=85)
+        return out.getvalue()
+
+
+def _registered_results_iframe(model_url, image_bytes):
+    """Runs only the improved TFJS model in the browser with safe text output."""
+    model_js = json.dumps(validate_model_url(model_url))
+    photo_js = json.dumps("data:image/jpeg;base64," + base64.b64encode(image_bytes).decode("ascii"))
+    html = r'''<!doctype html><html lang="ja"><head><meta charset="utf-8"/>
+<style>
+*{box-sizing:border-box}body{font-family:system-ui,-apple-system,sans-serif;color:#173b2b;margin:0;background:#fff}
+.panel{border:1px solid #d9e6dd;border-radius:12px;padding:17px;min-height:260px}
+.head{font-size:14px;font-weight:800;color:#657d6c;margin-bottom:12px}
+.label{font-size:12px;color:#60756a;margin:10px 0 4px}
+#status{font-size:22px;font-weight:800;line-height:1.5;overflow-wrap:anywhere}
+.line{display:flex;justify-content:space-between;gap:12px;font-size:12px;margin:12px 0 5px}
+.bar{height:8px;background:#e8f1ea;border-radius:8px;overflow:hidden}
+.fill{background:#4b9b68;height:100%;border-radius:8px}
+.note{font-size:11px;color:#75847a;line-height:1.5;margin-top:14px}
+</style>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.3.1/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8/dist/teachablemachine-image.min.js"></script>
+</head><body><div class="panel"><div class="head">改善モデル</div>
+<div class="label">AIの判定</div><div id="status">モデルを読み込んでいます…</div>
+<div id="results"></div><div class="note">表示された数値はモデルの予測確率です。正解率ではありません。</div></div>
+<script>
+const url=__URL__, photo=__PHOTO__;
+function node(tag,cls,content){let x=document.createElement(tag);if(cls)x.className=cls;if(content!==undefined)x.textContent=content;return x;}
+(async()=>{let s=document.getElementById('status'), box=document.getElementById('results');
+try{if(!window.tmImage)throw Error('AIの読み込みライブラリを取得できません。');
+let image=new Image();image.src=photo;
+await new Promise((ok,bad)=>{image.onload=ok;image.onerror=()=>bad(Error('画像を読み込めません。'));});
+const model=await tmImage.load(url+'model.json',url+'metadata.json');
+const results=await model.predict(image,false);
+if(!results.length)throw Error('分類結果がありません。');
+results.sort((a,b)=>b.probability-a.probability);
+s.textContent=results[0].className;
+for(const r of results){const pct=Math.max(0,Math.min(100,r.probability*100));
+const line=node('div','line');line.append(node('span','',r.className),node('strong','',pct.toFixed(1)+'%'));
+const bar=node('div','bar'),fill=node('div','fill');fill.style.width=pct+'%';bar.append(fill);box.append(line,bar);}
+}catch(e){s.textContent='判定できませんでした。';box.append(node('p','note','モデルURL・ネットワーク・モデル形式を確認してください。'+String(e.message||e)));}
+})();
+</script></body></html>'''
+    html = html.replace("__URL__", model_js).replace("__PHOTO__", photo_js)
+    components.html(html, height=380, scrolling=True)
+
+
+def _observed_labels(model_key):
+    """Read real labels of the local baseline classifier, without inventing categories."""
+    names = []
+    path = Path(__file__).resolve().parent / "models" / model_key / "labels.txt"
+    try:
+        for line in path.read_text(encoding="utf-8-sig").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            parts = line.split(maxsplit=1)
+            name = parts[1] if len(parts) == 2 and parts[0].isdigit() else line
+            if name not in names:
+                names.append(name)
+    except (OSError, ValueError):
+        pass
+    return names
+
+
+def _preview_photo(jpeg):
+    """HTML photo preview avoids project-wide CSS breaking Streamlit st.image."""
+    encoded = base64.b64encode(jpeg).decode("ascii")
+    st.markdown(
+        '<div style="max-width:270px">'
+        '<img alt="比較に使うミニトマトの写真" '
+        'style="width:100%;height:auto;max-height:240px;object-fit:contain;'
+        'border-radius:12px;border:1px solid #d7e4db;display:block" '
+        f'src="data:image/jpeg;base64,{encoded}" />'
+        '</div>', unsafe_allow_html=True)
+
+def _page_style():
+    """Limit comparison screen styles to this page, without altering normal diagnosis."""
     st.markdown("""
     <style>
-      /* Model registration page only: blend with existing pale mint theme. */
-      div[data-testid="stMainBlockContainer"]:has(.model-reg-title) {
-        max-width: 950px !important;
-        padding-top: .1rem !important;
-        padding-bottom: 1.1rem !important;
-      }
-      div[data-testid="stMainBlockContainer"]:has(.model-reg-title)
-        > div > div[data-testid="stVerticalBlock"] {gap: .6rem !important;}
-      .model-reg-title {font-size: clamp(26px,3vw,32px);font-weight:900;
-        line-height:1.35;color:#173b2b;margin:0 0 5px;}
-      .model-reg-subtitle {font-size:14px;color:#66796e;line-height:1.65;margin:0 0 14px;}
-      .model-reg-section {font-size:19px;font-weight:850;color:#173b2b;margin:9px 0 6px;}
-      .model-reg-name {font-size:16px;font-weight:800;color:#173b2b;overflow-wrap:anywhere;}
-      .model-reg-type {font-size:12px;color:#52705c;background:#edf5ee;
-        border:1px solid #d6e9da;border-radius:6px;padding:3px 9px;}
-      .model-reg-row {display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:4px;}
-      .model-reg-footnote {color:#738279;font-size:12px;line-height:1.6;margin-top:4px;}
-      .model-reg-card-marker {display:none;}
-      .model-reg-date {font-size:12px;color:#64786c;line-height:1.65;margin:10px 0 1px;}
-      .model-reg-card-heading {display:flex;justify-content:space-between;align-items:flex-start;
-        gap:8px;flex-wrap:wrap;min-height:44px;}
-      .model-reg-card-heading .model-reg-name {flex:1;min-width:110px;font-size:17px;line-height:1.45;}
-      div[data-testid="stVerticalBlockBorderWrapper"]:has(.model-reg-card-marker) {
-        background:rgba(255,255,255,.94)!important;
-        border:1px solid #dfe8e2!important;
-        border-radius:13px!important;
-        box-shadow:none!important;
-        padding:14px 15px!important;
-        height:100%;
-      }
-      div[data-testid="stVerticalBlockBorderWrapper"]:has(.model-reg-card-marker)
-        [data-testid="stVerticalBlock"] {gap:.55rem!important;}
-      div[data-testid="stMainBlockContainer"]:has(.model-reg-title)
-        [class*="st-key-reg_delete_"] button {background:#fff!important;}
-      @media(max-width:650px){.model-reg-card-heading .model-reg-name{font-size:16px;}}
-      div[data-testid="stMainBlockContainer"]:has(.model-reg-title)
-        div[data-testid="stVerticalBlockBorderWrapper"] {border-radius:12px!important;
-        border-color:#dfe7e1!important;box-shadow:none!important;}
-      div[data-testid="stMainBlockContainer"]:has(.model-reg-title)
-        [data-testid="stTextInput"] input,
-      div[data-testid="stMainBlockContainer"]:has(.model-reg-title)
-        [data-testid="stSelectbox"] > div {border-radius:9px!important;}
-      div[data-testid="stMainBlockContainer"]:has(.model-reg-title)
-        .stButton button,
-      div[data-testid="stMainBlockContainer"]:has(.model-reg-title)
-        .stLinkButton a,
-      div[data-testid="stMainBlockContainer"]:has(.model-reg-title)
-        [data-testid="stFormSubmitButton"] button {
-          border-radius:9px!important;min-height:42px!important;font-size:14px!important;
-          font-weight:750!important;box-shadow:none!important;
-      }
-      /* Public model list: quiet grey text-only back button. */
-      div[data-testid="stMainBlockContainer"]:has(.model-reg-title)
-        .st-key-public_models_back button {
-          background:transparent!important;
-          background-image:none!important;
-          color:#7a8680!important;
-          border:none!important;
-          box-shadow:none!important;
-          padding-left:0!important;
-          padding-right:0!important;
-          min-height:30px!important;
-          font-size:13px!important;
-          font-weight:500!important;
-        }
-      div[data-testid="stMainBlockContainer"]:has(.model-reg-title)
-        .st-key-public_models_back button:hover {
-          background:transparent!important;
-          color:#55645c!important;
-          border:none!important;
-        }
-      /* Green primary submit regardless of inherited global red button rules. */
-      div[data-testid="stMainBlockContainer"]:has(.model-reg-title)
-        [data-testid="stFormSubmitButton"] button {
-          background:#23864c!important;background-image:none!important;color:#fff!important;
-          border:1px solid #23864c!important;
-      }
-      div[data-testid="stMainBlockContainer"]:has(.model-reg-title)
-        [data-testid="stFormSubmitButton"] button:hover {
-          background:#1c7440!important;border-color:#1c7440!important;
-      }
-      div[data-testid="stMainBlockContainer"]:has(.model-reg-title)
-        .stLinkButton a {background:#fff!important;color:#216b42!important;
-          border:1px solid #b6d3bf!important;}
-      div[data-testid="stMainBlockContainer"]:has(.model-reg-title)
-        [class*="st-key-reg_delete_"] button,
-      div[data-testid="stMainBlockContainer"]:has(.model-reg-title)
-        .st-key-registry_back button {
-          background:transparent!important;background-image:none!important;
-          border:1px solid #d8e2db!important;color:#69796e!important;
-          box-shadow:none!important;
-      }
-      div[data-testid="stMainBlockContainer"]:has(.model-reg-title)
-        [class*="st-key-reg_delete_"] button:hover,
-      div[data-testid="stMainBlockContainer"]:has(.model-reg-title)
-        .st-key-registry_back button:hover {
-          background:#f1f6f2!important;color:#335b40!important;
-      }
-      @media(max-width:650px){.model-reg-subtitle{font-size:13px}.model-reg-title{font-size:25px}}
+    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker) {
+      max-width: 990px !important;
+      padding-top: 1.0rem !important;
+    }
+    .compare-page-marker {display:none}
+    .compare-heading {font-size:clamp(25px,3vw,30px); font-weight:850;
+      line-height:1.4;color:#173b2b;margin:0 0 6px}
+    .compare-subtitle {font-size:14px;color:#687c70;margin-bottom:18px}
+    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
+      [data-testid="stFileUploader"] section,
+    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
+      [data-testid="stFileUploaderDropzone"] {
+       min-height:135px !important; padding:15px !important;
+    }
+    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
+      [data-testid="stFileUploaderDropzone"]::before {
+       content:"写真を選択してください" !important;
+       font-size:15px !important;
+    }
+    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
+      [data-testid="stFileUploaderDropzone"]::after {content:"JPG・PNG・HEIC／最大10MB" !important}
+    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
+      div[data-testid="stButton"] button {min-height:43px !important;font-size:15px !important}
+    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
+      .st-key-compare_change_photo button {background:transparent !important;background-image:none !important;
+        border:1px solid #d6e2d9 !important;box-shadow:none !important;color:#60796b !important;}
+    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
+      .st-key-compare_back button,
+    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
+      .st-key-compare_back_empty button {
+        background:transparent !important;background-image:none !important;
+        border:none !important;box-shadow:none !important;
+        color:#7a8680 !important;font-size:13px !important;
+        font-weight:500 !important;min-height:30px !important;
+        padding-left:0 !important;padding-right:0 !important;
+    }
+    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
+      .st-key-compare_back button:hover,
+    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
+      .st-key-compare_back_empty button:hover {
+        background:transparent !important;color:#57665e !important;border:none !important;
+    }
     </style>
+    <span class="compare-page-marker"></span>
     """, unsafe_allow_html=True)
 
 
-def show():
-    _styles()
-    st.markdown('''<div class="model-reg-title">AIモデルを登録する</div>
-    <div class="model-reg-subtitle">自分が作成したモデルの登録・管理ができます。公開モデルは別の画面から確認できます。</div>''',
-                unsafe_allow_html=True)
-
-    try:
-        db, user = history_cloud.client(), history_cloud.user()
-    except Exception:
-        db, user = None, None
-
-    if db is None or user is None:
-        st.info("モデルの登録・確認にはログインが必要です。")
-        if st.button("ログイン・登録へ", key="registry_login", use_container_width=True):
-            _set_page("account")
-        if st.button("← 1ページ前に戻る", key="registry_back"):
-            _set_page("model_improve")
+def show(predict_three_models):
+    _page_style()
+    st.markdown('<div class="compare-heading">AIモデルの比較診断</div>', unsafe_allow_html=True)
+    st.markdown('<div class="compare-subtitle">同じ写真を元のモデルと改善モデルで診断し、結果の違いを確認します。</div>', unsafe_allow_html=True)
+    models, error = _get_models()
+    if not models:
+        # The technical fetch error is retained in `error` for diagnosis but
+        # must not be shown as a second red alert on this screen.
+        st.info("比較できるモデルがありません。公開モデルか、自分が登録したモデルが必要です。")
+        _left, center, _right = st.columns([1, 1.35, 1])
+        with center:
+            if st.button("自分のモデルを登録する", key="compare_go_register", use_container_width=True):
+                _navigate("model_registry")
+        if st.button("← 1ページ前に戻る", key="compare_back_empty"):
+            _navigate("model_improve")
         return
 
-    st.markdown('<div class="model-reg-section">新しいモデルを登録</div>', unsafe_allow_html=True)
-    with st.form("registry_add_model", clear_on_submit=True, border=False):
-        model_name = st.text_input("モデル名", max_chars=80, placeholder="例：葉の黄化を判定するモデル")
-        model_type = st.selectbox("モデルの種類", MODEL_TYPES)
-        model_url = st.text_input("Teachable MachineのモデルURL", placeholder="https://teachablemachine.withgoogle.com/models/.../")
-        visibility = st.radio("公開範囲", ["本人のみ", "公開"], horizontal=True, help="公開を選んだモデルは、ログインしていない人も閲覧・比較診断できます。")
-        submitted = st.form_submit_button("モデルを登録する", type="primary", use_container_width=True)
+    labels = [f"{row['name']}（{row['model_type']}・{'公開' if row.get('is_public') else '本人のみ'}）" for row in models]
+    requested_id = st.session_state.pop("compare_requested_model_id", None)
+    if requested_id is not None:
+        for idx, row in enumerate(models):
+            if str(row.get("id")) == str(requested_id):
+                st.session_state.compare_model_select = idx
+                break
+    if st.session_state.get("compare_model_select", 0) not in range(len(models)):
+        st.session_state.compare_model_select = 0
+    selected = st.selectbox("比較する改善モデル", range(len(models)), format_func=lambda i: labels[i], key="compare_model_select")
+    model = models[selected]
+    target = model["model_type"]
+    st.caption(f"今回比較する項目：**{target}**（元の{target}モデルと改善した{target}モデル）")
 
-    if submitted:
-        name = model_name.strip()
-        if not name:
-            st.warning("モデル名を入力してください。")
-        else:
-            try:
-                url = validate_model_url(model_url)
-                db.table(TABLE).insert({
-                    "user_id": str(user.id), "name": name,
-                    "model_type": model_type, "model_url": url,
-                    "is_public": visibility == "公開"
-                }).execute()
-            except ValueError as exc:
-                st.warning(str(exc))
-            except Exception:
-                st.error("登録できませんでした。通信状況を確認してください。")
-            else:
-                st.success("モデルを登録しました。")
-
-    st.divider()
-    st.markdown('<div class="model-reg-section">自分が登録したモデル</div>', unsafe_allow_html=True)
-    try:
-        rows = (db.table(TABLE)
-                .select("id,name,model_type,model_url,created_at,is_public")
-                .eq("user_id", str(user.id))
-                .order("created_at", desc=True).execute().data or [])
-    except Exception:
-        st.error("登録済みモデルを読み込めませんでした。接続状態を確認してください。")
-        rows = None
-
-    if rows == []:
-        st.caption("登録したモデルはまだありません。")
-    elif rows is not None:
-        # Three cards per row on desktop; Streamlit stacks columns on narrow phones.
-        for group_start in range(0, len(rows), 3):
-            card_columns = st.columns(3, gap="small")
-            for position, column in enumerate(card_columns):
-                idx = group_start + position
-                if idx >= len(rows):
-                    continue
-                row = rows[idx]
-                row_id = str(row["id"])
-                with column:
-                    with st.container(border=True):
-                        st.markdown(
-                            '<span class="model-reg-card-marker"></span>'
-                            '<div class="model-reg-card-heading">'
-                            f'<span class="model-reg-name">{escape(str(row.get("name", "")))}</span>'
-                            f'<span class="model-reg-type">{escape(str(row.get("model_type", "")))}</span>'
-                            '</div>'
-                            '<div class="model-reg-date">'
-                            f'{escape(format_registered_at(row.get("created_at", "")))}'
-                            '</div>', unsafe_allow_html=True,
-                        )
-                        # Teachable Machineの外部ページを開く大きなボタンは置かない。
-                        # URLは管理・再編集が必要な人だけ確認できるようにする。
-                        with st.expander("モデルURLを確認・コピー", expanded=False):
-                            try:
-                                safe_url = validate_model_url(row.get("model_url", ""))
-                            except (ValueError, TypeError):
-                                st.caption("モデルURLを確認できませんでした。")
-                            else:
-                                st.code(safe_url, language=None)
-                        public_now = bool(row.get("is_public", False))
-                        st.caption("現在の公開範囲：" + ("公開（全員が閲覧可能）" if public_now else "本人のみ（非公開）"))
-                        new_visibility = st.radio(
-                            "公開範囲を変更",
-                            options=["本人のみ", "公開"],
-                            index=1 if public_now else 0,
-                            horizontal=True,
-                            key=f"reg_visibility_choice_{row_id}",
-                            help="公開すると、ログインしていない人も比較診断に使用できます。",
-                        )
-                        desired_public = new_visibility == "公開"
-                        if st.button(
-                            "公開設定を保存",
-                            key=f"reg_visibility_save_{row_id}",
-                            use_container_width=True,
-                            disabled=desired_public == public_now,
-                        ):
-                            try:
-                                result = (
-                                    db.table(TABLE)
-                                    .update({"is_public": desired_public})
-                                    .eq("id", row_id)
-                                    .eq("user_id", str(user.id))
-                                    .select("id,is_public")
-                                    .execute()
-                                )
-                                updated_rows = result.data or []
-                                if len(updated_rows) != 1 or bool(updated_rows[0].get("is_public")) != desired_public:
-                                    st.error("公開設定を保存できませんでした。ログイン状態とSupabaseの更新権限を確認してください。")
-                                    logging.getLogger(__name__).warning(
-                                        "Visibility update returned no matching row for registered model"
-                                    )
-                                else:
-                                    st.success("公開設定を保存しました。")
-                                    st.rerun()
-                            except Exception:
-                                logging.getLogger(__name__).exception("Updating model visibility failed")
-                                st.error("公開設定を保存できませんでした。Supabaseの更新権限やログイン状態を確認してください。")
-                        if st.button("削除", key=f"reg_delete_{row_id}", use_container_width=True):
-                            st.session_state.registry_delete_id = row_id
-                            st.rerun()
-                        if st.session_state.get("registry_delete_id") == row_id:
-                            st.caption("このモデルの登録を削除しますか？")
-                            if st.button("削除する", key=f"registry_confirm_{row_id}",
-                                         type="secondary", use_container_width=True):
-                                try:
-                                    (db.table(TABLE).delete().eq("id", row_id)
-                                     .eq("user_id", str(user.id)).execute())
-                                except Exception:
-                                    st.error("削除できませんでした。")
-                                else:
-                                    st.session_state.pop("registry_delete_id", None)
-                                    st.rerun()
-                            if st.button("キャンセル", key=f"registry_cancel_{row_id}",
-                                         use_container_width=True):
-                                st.session_state.pop("registry_delete_id", None)
-                                st.rerun()
-
-    st.divider()
-    if st.button("← 1ページ前に戻る", key="registry_back"):
-        _set_page("model_improve")
-
-
-# =========================================================
-# みんなが公開したモデル（登録・編集画面とは完全に分離）
-# =========================================================
-def show_public():
-    '''公開許可されたモデルだけを一覧表示。ログイン不要・書込み操作なし。'''
-    _styles()
-    st.markdown('''<div class="model-reg-title">公開されているAIモデル</div>
-    <div class="model-reg-subtitle">ほかの人が公開したモデルを確認して、元のAIモデルと比較できます。</div>''', unsafe_allow_html=True)
-    try:
-        # Use a distinct anonymous client for public models. Never reuse a user's
-        # signed-in/expired token for a guest-readable resource.
-        if not history_cloud.configured():
-            raise RuntimeError("Supabase configuration is missing")
-        public_db = create_client(
-            st.secrets["SUPABASE_URL"],
-            st.secrets["SUPABASE_ANON_KEY"],
+    # Image persists between reruns, and the uploader disappears once uploaded.
+    st.markdown("**比較するミニトマトの写真**")
+    st.session_state.setdefault("compare_photo_counter", 0)
+    st.session_state.setdefault("compare_saved_jpeg", None)
+    jpeg = st.session_state.compare_saved_jpeg
+    if jpeg is None:
+        photo = st.file_uploader(
+            "比較する写真を選択", type=["jpg", "jpeg", "png", "heic", "heif"],
+            key=f"compare_photo_{st.session_state.compare_photo_counter}",
+            label_visibility="collapsed",
         )
-        rows = (public_db.table(TABLE)
-                .select("id,name,model_type,created_at,is_public")
-                .eq("is_public", True)
-                .order("created_at", desc=True)
-                .limit(100).execute().data or [])
-    except Exception as exc:
-        # Keep technical information in server logs rather than displaying it to visitors.
-        logging.getLogger(__name__).exception("Public model listing failed")
-        st.info("公開モデルの一覧を取得できませんでした。公開モデルを登録するか、通信状況を確認し、もう一度お試しください。")
-        if st.button("一覧を再読み込み", key="public_models_retry", use_container_width=True):
-            st.rerun()
-        rows = None
+        st.caption("学習に使用していない写真を選びましょう。JPG・PNG・HEIC／最大10MB")
+        if photo is not None:
+            try:
+                st.session_state.compare_saved_jpeg = _prepare_image(photo)
+                st.session_state.pop("compare_run_token", None)
+                st.rerun()
+            except (ValueError, OSError) as exc:
+                st.warning("写真を確認できませんでした：" + str(exc))
+    else:
+        photo_col, action_col = st.columns([1, 2], gap="medium")
+        with photo_col:
+            _preview_photo(jpeg)
+        with action_col:
+            st.markdown("**写真を選択しました**")
+            st.caption("この写真を元のモデル・改善モデルの両方で診断します。")
+            if st.button("写真を変更する", key="compare_change_photo"):
+                st.session_state.compare_saved_jpeg = None
+                st.session_state.compare_photo_counter += 1
+                st.session_state.pop("compare_run_token", None)
+                st.rerun()
 
-    if rows == []:
-        st.info("現在公開されているモデルはありません。")
-    elif rows is not None:
-        st.caption(f"公開モデル：{len(rows)}件" + ("（最新100件まで）" if len(rows) == 100 else ""))
-        for group_start in range(0, len(rows), 3):
-            columns = st.columns(3, gap="small")
-            for pos, col in enumerate(columns):
-                idx = group_start + pos
-                if idx >= len(rows):
-                    continue
-                row = rows[idx]
-                if not row.get("is_public"):
-                    continue
-                row_id = str(row.get("id", ""))
-                if not row_id:
-                    continue
-                with col:
-                    with st.container(border=True):
-                        st.markdown(
-                            '<span class="model-reg-card-marker"></span>'
-                            '<div class="model-reg-card-heading">'
-                            f'<span class="model-reg-name">{escape(str(row.get("name", "")))}</span>'
-                            f'<span class="model-reg-type">{escape(str(row.get("model_type", "")))}</span>'
-                            '</div>'
-                            '<div class="model-reg-date">'
-                            f'{escape(format_registered_at(row.get("created_at", "")))}'
-                            '</div>', unsafe_allow_html=True)
-                        st.caption("公開モデル")
-                        if st.button("このモデルで比較する", key=f"public_compare_{idx}",
-                                     use_container_width=True):
-                            st.session_state.compare_requested_model_id = row_id
-                            _set_page("registered_model_diagnosis")
-    st.divider()
-    if st.button("← AIモデルの改善へ戻る", key="public_models_back"):
-        _set_page("model_improve")
+        # Human evaluation is independent of the model's predictions.
+        st.markdown("**実際の植物はどのような状態ですか？（任意）**")
+        observed_options = ["分からない"] + _observed_labels(MODEL_KEYS[target]) + ["その他・分類に当てはまらない"]
+        observed = st.selectbox(
+            "写真を観察して選択", observed_options,
+            key=f"compare_observed_{MODEL_KEYS[target]}", label_visibility="collapsed",
+        )
+        st.caption("AIの結果だけで判断せず、写真や栽培記録をもとに考えましょう。")
+
+        run_key = (str(model["id"]), jpeg)
+        if st.button("2つのモデルで比較する", type="primary", use_container_width=True, key="compare_run"):
+            st.session_state.compare_run_token = run_key
+        if st.session_state.get("compare_run_token") == run_key:
+            st.markdown("### 比較結果")
+            st.caption(f"比較項目：{target}　｜　改善前と改善後のAI判定")
+            left, right = st.columns(2, gap="medium")
+            baseline_label = None
+            with left:
+                with st.container(border=True):
+                    st.markdown("**元のモデル（改善前）**")
+                    st.caption("AIの判定")
+                    try:
+                        prediction = predict_three_models(io.BytesIO(jpeg), include_fruit=(target == "実"))
+                        baseline = prediction[MODEL_KEYS[target]]
+                        baseline_label = str(baseline["label"])
+                        pct = float(baseline["score"]) * 100
+                        st.markdown(f"#### {escape(baseline_label)}")
+                        st.caption(f"予測確率：{pct:.1f}%")
+                        st.progress(max(0.0, min(1.0, pct / 100)))
+                    except Exception:
+                        st.error("元のモデルで判定できませんでした。モデルファイルを確認してください。")
+            with right:
+                _registered_results_iframe(model["model_url"], jpeg)
+            if observed != "分からない":
+                if observed == "その他・分類に当てはまらない":
+                    st.info("この写真の状態は既存の分類に当てはまりません。判定結果を観察と照らし合わせて検討しましょう。")
+                elif baseline_label is not None:
+                    match = baseline_label == observed
+                    st.info(
+                        f"観察した状態：{observed}。元のモデルの判定は"
+                        + ("観察結果と一致しています。" if match else "観察結果と一致していません。")
+                        + " 改善モデルについても、右側の判定と比べてみましょう。"
+                    )
+            else:
+                st.info("写真の観察結果と2つのAI判定を見比べましょう。")
+            st.caption("予測確率の高さや、1枚の写真での一致だけでは精度向上とは言えません。別の未学習画像でも確認しましょう。")
+            if target == "実":
+                st.caption("実が写っている写真で比較してください。実がない場合の判定は参考にできません。")
+    if st.button("← 1ページ前に戻る", key="compare_back"):
+        _navigate("model_improve")
