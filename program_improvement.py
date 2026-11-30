@@ -132,11 +132,15 @@ def run_practice(code: str, values: dict[str, str]) -> str:
 BEGINNER_KEY = "practice_basic_code_v3"
 ADVANCED_KEY = "practice_advanced_code_v3"
 MODE_KEY = "practice_mode_v3"
+STAGE_PICKER_KEY = "practice_stage_picker_v4"
+PENDING_STAGE_KEY = "practice_pending_stage_v4"
+STAGE_OPTIONS = ["コースを選ぶ", "① アドバイスの内容を改善", "② 条件分岐を改善"]
 
 
 def _setup() -> None:
     defaults = {
         MODE_KEY: "menu",
+        STAGE_PICKER_KEY: STAGE_OPTIONS[0],
         BEGINNER_KEY: ORIGINAL_CODE,
         ADVANCED_KEY: ORIGINAL_CODE,
         "practice_basic_output_v3": None,
@@ -158,6 +162,8 @@ def _clear_results() -> None:
 
 def _switch(mode: str) -> None:
     st.session_state[MODE_KEY] = mode
+    # ラジオ表示中のキーは直接変更できないため、再描画後に反映する。
+    st.session_state[PENDING_STAGE_KEY] = {"menu": STAGE_OPTIONS[0], "basic": STAGE_OPTIONS[1], "advanced": STAGE_OPTIONS[2]}[mode]
     _clear_results()
     st.rerun()
 
@@ -345,7 +351,19 @@ def _advanced() -> None:
 def show() -> None:
     _setup()
     _header()
-    mode = st.session_state[MODE_KEY]
+    pending_stage = st.session_state.pop(PENDING_STAGE_KEY, None)
+    if pending_stage in STAGE_OPTIONS:
+        st.session_state[STAGE_PICKER_KEY] = pending_stage
+    # コース選択を常時表示。過去の画面状態が残っていても切り替え可能にする。
+    st.radio(
+        "取り組む活動を選んでください",
+        STAGE_OPTIONS,
+        key=STAGE_PICKER_KEY,
+        horizontal=True,
+    )
+    selection = st.session_state[STAGE_PICKER_KEY]
+    mode = {STAGE_OPTIONS[0]: "menu", STAGE_OPTIONS[1]: "basic", STAGE_OPTIONS[2]: "advanced"}[selection]
+    st.session_state[MODE_KEY] = mode
     if mode == "basic":
         _basic()
     elif mode == "advanced":
