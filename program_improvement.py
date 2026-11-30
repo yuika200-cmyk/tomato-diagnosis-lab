@@ -293,29 +293,86 @@ def _editor(mode: str) -> None:
     st.caption("この画面は学習用です。変更内容は通常のAI診断、モデル、データベースには反映されません。")
 
 
+def _render_style() -> None:
+    """教材画面のカードと操作ボタンだけに適用する控えめな装飾。"""
+    st.markdown("""
+    <style>
+    .practice-intro {font-size: 0.98rem; color: #50615a; margin: 0 0 1.55rem 0; line-height: 1.7;}
+    .practice-card-title {color: #163d30; font-size: 1.24rem; font-weight: 700;
+        line-height: 1.5; margin-bottom: 0.65rem;}
+    .practice-number {display: inline-flex; align-items: center; justify-content: center;
+        width: 2rem; height: 2rem; border-radius: 50%; background: #eaf3ed;
+        margin-right: .55rem; font-weight: 700;}
+    .practice-card-desc {font-size: .92rem; color: #52635b; line-height: 1.65;
+        min-height: 3.1rem; margin: 0 0 1.15rem 0;}
+    /* Streamlitのkeyから生じるクラス名を使い、このページの選択カードだけに限定 */
+    .st-key-practice_card_basic, .st-key-practice_card_advanced {
+        border: 1px solid #d6ded9 !important; border-radius: 14px !important;
+        padding: 1.55rem 1.35rem 1.25rem !important;
+        background: #fff !important;
+    }
+    .st-key-practice_card_basic button, .st-key-practice_card_advanced button {
+        background: #176344 !important; border: 1px solid #176344 !important;
+        color: #fff !important; border-radius: 9px !important;
+        font-weight: 650 !important; min-height: 2.9rem !important;
+    }
+    .st-key-practice_card_basic button:hover, .st-key-practice_card_advanced button:hover {
+        background: #104d35 !important; border-color: #104d35 !important;
+    }
+    </style>
+    """, unsafe_allow_html=True)
+
+
 def show() -> None:
+    _render_style()
     st.markdown("## プログラムを改善しよう")
-    st.write("AIの診断結果に対して、どんなアドバイスを表示するかを決めるプログラムを改善します。")
-    mode = st.radio("取り組む活動を選んでください", MODES,
-                    key=f"{PREFIX}_mode", horizontal=True)
+    st.markdown('<p class="practice-intro">AIの診断結果に対するアドバイスを、より分かりやすく、役に立つものにしてみましょう。</p>',
+                unsafe_allow_html=True)
+
+    mode_key = f"{PREFIX}_mode"
+    if st.session_state.get(mode_key) not in MODES:
+        st.session_state[mode_key] = MODES[0]
+    mode = st.session_state[mode_key]
+
     if mode == MODES[0]:
-        with st.container(border=True):
-            st.markdown("### ① アドバイスの内容を改善する")
-            st.write("診断結果を選び、`advice =` の文章を書き換える練習です。")
-            if st.button("① 内容の改善へ", use_container_width=True):
-                st.session_state[f"{PREFIX}_mode"] = MODES[1]
-                st.rerun()
-        with st.container(border=True):
-            st.markdown("### ② 条件分岐を改善する")
-            st.write("診断結果を選び、`if`・`else` を自分で書いてアドバイスを出し分ける練習です。")
-            if st.button("② 条件分岐の改善へ", use_container_width=True):
-                st.session_state[f"{PREFIX}_mode"] = MODES[2]
-                st.rerun()
+        left, right = st.columns(2, gap="medium")
+        with left:
+            with st.container(border=True, key="practice_card_basic"):
+                st.markdown("""<div class="practice-card-title"><span class="practice-number">①</span>アドバイスの内容を改善する</div>
+                <p class="practice-card-desc">アドバイスの文章を、より具体的で分かりやすくします。</p>""",
+                            unsafe_allow_html=True)
+                if st.button("① 内容を改善する  ›", type="primary", use_container_width=True,
+                             key=f"{PREFIX}_open_basic"):
+                    st.session_state[mode_key] = MODES[1]
+                    st.rerun()
+        with right:
+            with st.container(border=True, key="practice_card_advanced"):
+                st.markdown("""<div class="practice-card-title"><span class="practice-number">②</span>条件分岐を改善する</div>
+                <p class="practice-card-desc">植物の状態に応じて、表示するアドバイスを変えます。</p>""",
+                            unsafe_allow_html=True)
+                if st.button("② 条件分岐を改善する  ›", type="primary", use_container_width=True,
+                             key=f"{PREFIX}_open_advanced"):
+                    st.session_state[mode_key] = MODES[2]
+                    st.rerun()
     else:
+        left, right = st.columns(2, gap="small")
+        with left:
+            if st.button("① 内容の改善", type="primary" if mode == MODES[1] else "secondary",
+                         use_container_width=True, key=f"{PREFIX}_nav_basic"):
+                st.session_state[mode_key] = MODES[1]
+                st.rerun()
+        with right:
+            if st.button("② 条件分岐の改善", type="primary" if mode == MODES[2] else "secondary",
+                         use_container_width=True, key=f"{PREFIX}_nav_advanced"):
+                st.session_state[mode_key] = MODES[2]
+                st.rerun()
         _editor("basic" if mode == MODES[1] else "advanced")
-    if st.button("← 1ページ前に戻る", key=f"{PREFIX}_back"):
+
+    st.markdown(" ")
+    if st.button("← " + ("ホームに戻る" if mode == MODES[0] else "コース選択に戻る"),
+                 type="secondary", key=f"{PREFIX}_back"):
         if mode == MODES[0]:
             _go_home()
         else:
-            st.session_state[f"{PREFIX}_mode"] = MODES[0]
+            st.session_state[mode_key] = MODES[0]
             st.rerun()
