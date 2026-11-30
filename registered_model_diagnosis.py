@@ -284,9 +284,12 @@ def show(predict_three_models):
         unsafe_allow_html=True,
     )
     st.markdown(
-        '<div class="compare-subtitle">同じ写真で、2つのAIモデルの判定を比べます。</div>',
+        '<div class="compare-subtitle">比較したい2つのモデルを選び、同じ写真で診断します。</div>',
         unsafe_allow_html=True,
     )
+
+    # A visible release marker helps verify that the newly uploaded file is deployed.
+    st.caption("比較モデル選択：2モデル対応版")
 
     models, error = _get_models()
     if not models:
@@ -300,7 +303,7 @@ def show(predict_three_models):
         return
 
     st.markdown(
-        '<div class="compare-step">① 比較する2つのモデルを選ぶ</div>',
+        '<div class="compare-step">① 比較するモデルを2つ選択</div>',
         unsafe_allow_html=True,
     )
     categories = list(MODEL_KEYS)
@@ -353,19 +356,20 @@ def show(predict_three_models):
     first_col, second_col = st.columns(2, gap="medium")
     with first_col:
         first_id = st.selectbox(
-            "比較するモデル①",
+            "モデル①（左側に表示）",
             ids,
             format_func=lambda i: choices_by_id[i]["name"],
             key="compare_first",
         )
     with second_col:
         second_id = st.selectbox(
-            "比較するモデル②",
+            "モデル②（右側に表示）",
             ids,
             format_func=lambda i: choices_by_id[i]["name"],
             key="compare_second",
         )
 
+    st.caption("左と右で比較したいモデルをそれぞれ選択してください。同じ種類のモデル同士を比較します。")
     same_model = first_id == second_id
     if same_model:
         st.info("異なる2つのモデルを選んでください。")
