@@ -232,18 +232,43 @@ def show():
                             else:
                                 st.code(safe_url, language=None)
                         public_now = bool(row.get("is_public", False))
+                        st.caption("現在の公開範囲：" + ("公開（全員が閲覧可能）" if public_now else "本人のみ（非公開）"))
+                        new_visibility = st.radio(
+                            "公開範囲を変更",
+                            options=["本人のみ", "公開"],
+                            index=1 if public_now else 0,
+                            horizontal=True,
+                            key=f"reg_visibility_choice_{row_id}",
+                            help="公開すると、ログインしていない人も比較診断に使用できます。",
+                        )
+                        desired_public = new_visibility == "公開"
                         if st.button(
-                            "非公開にする" if public_now else "公開する",
-                            key=f"reg_visibility_{row_id}", use_container_width=True,
-                            help="公開されたモデルは、ログインしていない人も診断に使用できます。",
+                            "公開設定を保存",
+                            key=f"reg_visibility_save_{row_id}",
+                            use_container_width=True,
+                            disabled=desired_public == public_now,
                         ):
                             try:
-                                (db.table(TABLE).update({"is_public": not public_now})
-                                 .eq("id", row_id).eq("user_id", str(user.id)).execute())
+                                result = (
+                                    db.table(TABLE)
+                                    .update({"is_public": desired_public})
+                                    .eq("id", row_id)
+                                    .eq("user_id", str(user.id))
+                                    .select("id,is_public")
+                                    .execute()
+                                )
+                                updated_rows = result.data or []
+                                if len(updated_rows) != 1 or bool(updated_rows[0].get("is_public")) != desired_public:
+                                    st.error("公開設定を保存できませんでした。ログイン状態とSupabaseの更新権限を確認してください。")
+                                    logging.getLogger(__name__).warning(
+                                        "Visibility update returned no matching row for registered model"
+                                    )
+                                else:
+                                    st.success("公開設定を保存しました。")
+                                    st.rerun()
                             except Exception:
-                                st.error("公開設定を変更できませんでした。Supabaseの設定を確認してください。")
-                            else:
-                                st.rerun()
+                                logging.getLogger(__name__).exception("Updating model visibility failed")
+                                st.error("公開設定を保存できませんでした。Supabaseの更新権限やログイン状態を確認してください。")
                         if st.button("削除", key=f"reg_delete_{row_id}", use_container_width=True):
                             st.session_state.registry_delete_id = row_id
                             st.rerun()
@@ -294,8 +319,7 @@ def show_public():
     except Exception as exc:
         # Keep technical information in server logs rather than displaying it to visitors.
         logging.getLogger(__name__).exception("Public model listing failed")
-        st.warning("公開モデルの一覧を取得できませんでした。再読み込みしても直らない場合は、管理者に連絡してください。")
-        st.caption("※ この画面はログイン不要です。通信状況やSupabaseの公開閲覧権限を確認してください。")
+        st.warning("公開モデルの一覧を取得できませんでした。公開モデルを登録するか、通信状況を確認し、もう一度お試しください。")
         if st.button("一覧を再読み込み", key="public_models_retry", use_container_width=True):
             st.rerun()
         rows = None
