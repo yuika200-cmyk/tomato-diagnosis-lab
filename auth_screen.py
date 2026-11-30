@@ -10,6 +10,31 @@ def _go(view):
     st.rerun()
 
 
+def _user_with_refresh():
+    """Try to refresh an expired Supabase session on this Streamlit connection.
+
+    This does not persist login across browser reloads or new WebSocket sessions.
+    """
+    current = auth.user()
+    if current is not None:
+        return current
+    try:
+        db = auth.client()
+        if db is None:
+            return None
+        stored = db.auth.get_session()
+        session = getattr(stored, "session", stored)
+        refresh_token = getattr(session, "refresh_token", None)
+        if refresh_token:
+            db.auth.refresh_session(refresh_token)
+            return auth.user()
+    except Exception:
+        # Session may be absent, revoked or network unavailable.
+        import logging
+        logging.getLogger(__name__).warning("Could not restore the existing login session", exc_info=True)
+    return None
+
+
 def show():
     # OAuth/パスワード復旧は既存コードのPKCE処理に委譲する。
     if not auth.configured():
@@ -95,7 +120,7 @@ def show():
             return
         if st.session_state.pop('history_password_reset_success', False):
             st.success('パスワードを変更しました。新しいパスワードでログインしてください。')
-        current = auth.user()
+        current = _user_with_refresh()
         if current:
             st.markdown('<div class="login-heading">マイページ</div>',unsafe_allow_html=True)
             st.success('ログイン中')

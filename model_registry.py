@@ -12,6 +12,8 @@ from html import escape
 from urllib.parse import urlsplit, urlunsplit
 
 import streamlit as st
+from supabase import create_client
+import logging
 import history_cloud
 
 TABLE = "model_registrations"
@@ -276,19 +278,24 @@ def show_public():
     st.markdown('''<div class="model-reg-title">公開されているAIモデル</div>
     <div class="model-reg-subtitle">ほかの人が公開したモデルを確認して、元のAIモデルと比較できます。</div>''', unsafe_allow_html=True)
     try:
-        db = history_cloud.client()
-        if db is None:
-            raise RuntimeError("database unavailable")
-        rows = (db.table(TABLE)
+        # Use a distinct anonymous client for public models. Never reuse a user's
+        # signed-in/expired token for a guest-readable resource.
+        if not history_cloud.configured():
+            raise RuntimeError("Supabase configuration is missing")
+        public_db = create_client(
+            st.secrets["SUPABASE_URL"],
+            st.secrets["SUPABASE_ANON_KEY"],
+        )
+        rows = (public_db.table(TABLE)
                 .select("id,name,model_type,created_at,is_public")
                 .eq("is_public", True)
                 .order("created_at", desc=True)
                 .limit(100).execute().data or [])
     except Exception as exc:
         # Keep technical information in server logs rather than displaying it to visitors.
-        import logging
         logging.getLogger(__name__).exception("Public model listing failed")
-        st.info("公開モデルを表示できませんでした。通信状況を確認し、もう一度お試しください。")
+        st.warning("公開モデルの一覧を取得できませんでした。再読み込みしても直らない場合は、管理者に連絡してください。")
+        st.caption("※ この画面はログイン不要です。通信状況やSupabaseの公開閲覧権限を確認してください。")
         if st.button("一覧を再読み込み", key="public_models_retry", use_container_width=True):
             st.rerun()
         rows = None
