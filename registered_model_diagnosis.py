@@ -90,11 +90,11 @@ def _registered_results_iframe(model_url, image_bytes, display_name='改善モ�
     html = r'''<!doctype html><html lang="ja"><head><meta charset="utf-8"/>
 <style>
 *{box-sizing:border-box}body{font-family:system-ui,-apple-system,sans-serif;color:#173b2b;margin:0;background:#fff}
-.panel{border:1px solid #d9e6dd;border-radius:12px;padding:17px;min-height:258px;max-height:312px;overflow:hidden}
+.panel{border:1px solid #d9e6dd;border-radius:12px;padding:17px;min-height:258px;overflow:visible}
 .head{font-size:14px;font-weight:800;color:#657d6c;margin-bottom:12px}
 .label{font-size:12px;color:#60756a;margin:10px 0 4px}
 #status{font-size:25px;font-weight:800;line-height:1.45;overflow-wrap:anywhere;margin:4px 0 12px}
-.score{font-size:13px;color:#6b7d72;margin-bottom:16px}details{border-top:1px solid #e4eee6;padding-top:10px;margin-top:12px}details[open] #results{max-height:100px;overflow-y:auto;padding-right:6px}summary{cursor:pointer;font-size:12px;color:#506c5a}
+.score{font-size:13px;color:#6b7d72;margin-bottom:12px}.all-scores{border-top:1px solid #e4eee6;padding-top:10px;margin-top:12px}.all-scores-title{font-size:12px;font-weight:700;color:#506c5a;margin:0 0 10px}
 .line{display:flex;justify-content:space-between;gap:12px;font-size:12px;margin:12px 0 5px}
 .bar{height:8px;background:#e8f1ea;border-radius:8px;overflow:hidden}
 .fill{background:#4b9b68;height:100%;border-radius:8px}
@@ -104,7 +104,7 @@ def _registered_results_iframe(model_url, image_bytes, display_name='改善モ�
 <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8/dist/teachablemachine-image.min.js"></script>
 </head><body><div class="panel"><div class="head" id="model-title">改善モデル</div>
 <div class="label">判定結果</div><div id="status">モデルを読み込んでいます…</div>
-<div id="score" class="score"></div><details><summary>各分類の予測確率を見る</summary><div id="results"></div></details></div>
+<div id="score" class="score"></div><div class="all-scores"><div class="all-scores-title">各分類の予測確率</div><div id="results"></div></div></div>
 <script>
 const url=__URL__, photo=__PHOTO__;
 document.getElementById("model-title").textContent=__TITLE__;
@@ -126,7 +126,7 @@ const bar=node('div','bar'),fill=node('div','fill');fill.style.width=pct+'%';bar
 })();
 </script></body></html>'''
     html = html.replace("__URL__", model_js).replace("__PHOTO__", photo_js).replace("__TITLE__", display_name_js)
-    components.html(html, height=325, scrolling=False)
+    components.html(html, height=700, scrolling=True)
 
 
 def _observed_labels(model_key):
@@ -255,7 +255,7 @@ def _prediction_card(choice, jpeg, model_type, predict_three_models):
             display_name=choice["name"],
         )
         return
-    with st.container(border=True, height=325):
+    with st.container(border=True):
         st.markdown(f"**{escape(choice['name'])}**")
         st.caption("判定結果")
         try:
@@ -273,6 +273,20 @@ def _prediction_card(choice, jpeg, model_type, predict_three_models):
                 f'<div class="compare-prob">予測確率 {score:.1f}%</div>',
                 unsafe_allow_html=True,
             )
+            all_scores = result.get("class_scores", [])
+            if all_scores:
+                st.divider()
+                st.markdown("**各分類の予測確率**")
+                for item in sorted(all_scores, key=lambda x: x["score"], reverse=True):
+                    name = str(item["label"])
+                    percent = max(0.0, min(100.0, float(item["score"]) * 100))
+                    left, right = st.columns([4, 1], gap="small")
+                    with left:
+                        st.markdown(escape(name), unsafe_allow_html=False)
+                    with right:
+                        st.markdown(f"**{percent:.1f}%**")
+                    st.progress(percent / 100)
+
         except Exception:
             st.error("元のモデルで判定できませんでした。")
 
@@ -446,7 +460,7 @@ def show(predict_three_models):
                 _prediction_card(
                     choices_by_id[second_id], jpeg, category, predict_three_models
                 )
-            st.caption("予測確率は、AIがその分類をどの程度強く予測したかを示す数値です。正解率ではありません。")
+            st.caption("予測確率とは、AIがそれぞれの状態にどのくらい当てはまると予測したかを示す数値です。正解率ではありません。")
             if observed != "分からない":
                 st.markdown(f"**自分の観察結果：{escape(observed)}**")
 

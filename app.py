@@ -2125,6 +2125,11 @@ def predict_three_models(uploaded_file, include_fruit: bool = True) -> dict:
         results[key] = {
             "label": labels[best],
             "score": float(prediction[best]),
+            # 比較診断の表示用。既存の label/score は変更しない。
+            "class_scores": [
+                {"label": str(name), "score": float(value)}
+                for name, value in zip(labels, prediction)
+            ],
         }
     return results
 
