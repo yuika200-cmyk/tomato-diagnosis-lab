@@ -3629,7 +3629,16 @@ elif st.session_state.page == "model_improve":
     )
 
 elif st.session_state.page == "registered_model_diagnosis":
-    registered_model_diagnosis.show(predict_three_models)
+    # 古い registered_model_diagnosis.py が残っている場合に
+    # TypeError でアプリ全体が止まるのを避け、入れ替え方法を案内する。
+    import inspect
+    comparison_show = registered_model_diagnosis.show
+    parameters = inspect.signature(comparison_show).parameters
+    if "predict_three_models" not in parameters:
+        st.error("比較診断のファイルが古いバージョンです。")
+        st.info("ZIP内の app.py と registered_model_diagnosis.py を両方同じフォルダへ上書きし、Streamlit Cloud にも両方アップロードしてください。")
+    else:
+        comparison_show(predict_three_models)
 
 elif st.session_state.page == "model_choice":
     if st.session_state.get("force_scroll_top", False):
