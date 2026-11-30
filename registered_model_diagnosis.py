@@ -50,7 +50,7 @@ def _get_models():
                     .eq("is_public", True)
                     .order("created_at", desc=True).execute().data or [])
     except Exception:
-        return [], "モデル一覧を取得できません。Supabaseの公開設定・通信状況を確認してください。"
+        return [], "一覧の読み込みに失敗しました。"
 
     valid = []
     for row in rows:
@@ -182,10 +182,49 @@ def _page_style():
     div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
       div[data-testid="stButton"] button {min-height:43px !important;font-size:15px !important}
     div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
-      .st-key-compare_change_photo button,
-    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
-      .st-key-compare_back button {background:transparent !important;background-image:none !important;
+      .st-key-compare_change_photo button {background:transparent !important;background-image:none !important;
         border:1px solid #d6e2d9 !important;box-shadow:none !important;color:#60796b !important;}
+    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
+      .st-key-compare_back button,
+    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
+      .st-key-compare_back_empty button {
+        background:transparent !important;background-image:none !important;
+        border:none !important;box-shadow:none !important;
+        color:#7a8680 !important;font-size:13px !important;
+        font-weight:500 !important;min-height:30px !important;
+        padding-left:0 !important;padding-right:0 !important;
+    }
+    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
+      .st-key-compare_back button:hover,
+    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
+      .st-key-compare_back_empty button:hover {
+        background:transparent !important;color:#57665e !important;border:none !important;
+    }
+    </style>
+    <style>
+    /* 比較診断画面の戻るボタンを共通の灰色文字リンクにする */
+    .st-key-compare_back button,
+    .st-key-compare_back_empty button,
+    div[data-testid="stMainBlockContainer"] .st-key-compare_back button,
+    div[data-testid="stMainBlockContainer"] .st-key-compare_back_empty button {
+      background: transparent !important;
+      background-image: none !important;
+      border: none !important;
+      border-radius: 0 !important;
+      box-shadow: none !important;
+      color: #808b84 !important;
+      font-size: 13px !important;
+      font-weight: 400 !important;
+      padding: 0 !important;
+      min-height: 30px !important;
+      width: auto !important;
+    }
+    .st-key-compare_back button:hover,
+    .st-key-compare_back_empty button:hover {
+      background: transparent !important;
+      color: #56635a !important;
+      box-shadow: none !important;
+    }
     </style>
     <span class="compare-page-marker"></span>
     """, unsafe_allow_html=True)
@@ -196,13 +235,15 @@ def show(predict_three_models):
     st.markdown('<div class="compare-heading">AIモデルの比較診断</div>', unsafe_allow_html=True)
     st.markdown('<div class="compare-subtitle">同じ写真を元のモデルと改善モデルで診断し、結果の違いを確認します。</div>', unsafe_allow_html=True)
     models, error = _get_models()
-    if error:
-        st.error(error)
     if not models:
+        # The technical fetch error is retained in `error` for diagnosis but
+        # must not be shown as a second red alert on this screen.
         st.info("比較できるモデルがありません。公開モデルか、自分が登録したモデルが必要です。")
-        if st.button("自分のモデルを管理する", key="compare_go_register"):
-            _navigate("model_registry")
-        if st.button("← AIモデルの改善へ戻る", key="compare_back_empty"):
+        _left, center, _right = st.columns([1, 1.35, 1])
+        with center:
+            if st.button("自分のモデルを登録する", key="compare_go_register", use_container_width=True):
+                _navigate("model_registry")
+        if st.button("← 1ページ前に戻る", key="compare_back_empty"):
             _navigate("model_improve")
         return
 
@@ -300,5 +341,5 @@ def show(predict_three_models):
             st.caption("予測確率の高さや、1枚の写真での一致だけでは精度向上とは言えません。別の未学習画像でも確認しましょう。")
             if target == "実":
                 st.caption("実が写っている写真で比較してください。実がない場合の判定は参考にできません。")
-    if st.button("← AIモデルの改善へ戻る", key="compare_back"):
+    if st.button("← 1ページ前に戻る", key="compare_back"):
         _navigate("model_improve")

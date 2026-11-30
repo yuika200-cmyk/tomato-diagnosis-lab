@@ -109,6 +109,15 @@ def _styles():
           border-radius:9px!important;min-height:42px!important;font-size:14px!important;
           font-weight:750!important;box-shadow:none!important;
       }
+      /* 登録モデルと公開モデルの戻るボタンは背景のない灰色文字に統一 */
+      .st-key-public_models_back button,
+      div[data-testid="stMainBlockContainer"] .st-key-public_models_back button {
+        background:transparent!important;background-image:none!important;
+        border:none!important;box-shadow:none!important;
+        color:#7a8680!important;font-weight:400!important;
+        font-size:13px!important;padding:0!important;
+        min-height:30px!important;width:auto!important;
+      }
       /* Public model list: quiet grey text-only back button. */
       div[data-testid="stMainBlockContainer"]:has(.model-reg-title)
         .st-key-public_models_back button {
@@ -377,5 +386,5 @@ def show_public():
                             st.session_state.compare_requested_model_id = row_id
                             _set_page("registered_model_diagnosis")
     st.divider()
-    if st.button("← AIモデルの改善へ戻る", key="public_models_back"):
+    if st.button("← 1ページ前に戻る", key="public_models_back"):
         _set_page("model_improve")
