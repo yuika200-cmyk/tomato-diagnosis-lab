@@ -20,6 +20,9 @@ ALLOWED_VARS = {
     "leaves_dense": "葉が密集しているか",
     "has_support": "支柱があるか",
     "enough_sunlight": "日当たりが十分か",
+    "soil_state": "土の湿り具合",
+    "leaf_spots": "白い斑点が見えるか",
+    "fruit_color": "実の色",
 }
 MAX_CODE_CHARS = 3000
 MAX_NODES = 90
@@ -128,245 +131,191 @@ def run_practice(code: str, values: dict[str, str]) -> str:
     return result["advice"]
 
 
-# 練習状態は利用者のStreamlitセッション内だけに保持します。
-BEGINNER_KEY = "practice_basic_code_v3"
-ADVANCED_KEY = "practice_advanced_code_v3"
-MODE_KEY = "practice_mode_v3"
-STAGE_PICKER_KEY = "practice_stage_picker_v4"
-PENDING_STAGE_KEY = "practice_pending_stage_v4"
-STAGE_OPTIONS = ["コースを選ぶ", "① アドバイスの内容を改善", "② 条件分岐を改善"]
+# 教材用の初期アドバイス。実際の診断コードの文章と同一であることは未確認です。
+# 実運用に合わせて書き換える場合は、この辞書を確認してください。
+DIAGNOSIS_ITEMS = {
+    "全体": {
+        "良好": "順調に育っています。引き続き観察しましょう。",
+        "葉が重なっている": "葉に日光が当たるようにしましょう。",
+        "誘引必要": "株が倒れないように誘引しましょう。",
+    },
+    "葉": {
+        "良好": "葉の様子を引き続き観察しましょう。",
+        "白斑点": "白い斑点の広がりや葉の状態を確認しましょう。",
+        "黄化": "葉が黄色くなっている原因を確認しましょう。",
+        "葉先枯れ": "葉先の状態と栽培環境を確認しましょう。",
+    },
+    "実": {
+        "成長途中": "実の大きさや色の変化を観察しましょう。",
+        "成熟中": "実の色づき具合を観察しましょう。",
+        "収穫間近": "実の色や熟し具合を確認して収穫を検討しましょう。",
+    },
+}
+PREFIX = "practice_selector_v1"
+MODES = ["コースを選ぶ", "① アドバイスの内容を改善", "② 条件分岐を改善"]
 
 
-def _setup() -> None:
-    defaults = {
-        MODE_KEY: "menu",
-        STAGE_PICKER_KEY: STAGE_OPTIONS[0],
-        BEGINNER_KEY: ORIGINAL_CODE,
-        ADVANCED_KEY: ORIGINAL_CODE,
-        "practice_basic_output_v3": None,
-        "practice_advanced_output_v3": None,
-        "practice_ai_result_v3": "葉が重なっている",
-        "practice_stem_v3": "いいえ",
-        "practice_dense_v3": "いいえ",
-        "practice_support_v3": "いいえ",
-        "practice_sun_v3": "はい",
-    }
-    for key, value in defaults.items():
-        st.session_state.setdefault(key, value)
+def _safe_code_string(s: str) -> str:
+    # 文字列を Python の引用符付き文字列へ変換（改行や引用符も安全にエスケープ）。
+    import json
+    return json.dumps(s, ensure_ascii=False)
 
 
-def _clear_results() -> None:
-    st.session_state["practice_basic_output_v3"] = None
-    st.session_state["practice_advanced_output_v3"] = None
+def _original(category: str, diagnosis: str) -> str:
+    text = DIAGNOSIS_ITEMS[category][diagnosis]
+    return f'if ai_result == {_safe_code_string(diagnosis)}:\n    advice = {_safe_code_string(text)}'
 
 
-def _switch(mode: str) -> None:
-    st.session_state[MODE_KEY] = mode
-    # ラジオ表示中のキーは直接変更できないため、再描画後に反映する。
-    st.session_state[PENDING_STAGE_KEY] = {"menu": STAGE_OPTIONS[0], "basic": STAGE_OPTIONS[1], "advanced": STAGE_OPTIONS[2]}[mode]
-    _clear_results()
-    st.rerun()
+def _selected() -> tuple[str, str]:
+    category = st.selectbox("診断する部分", list(DIAGNOSIS_ITEMS), key=f"{PREFIX}_category")
+    diagnosis = st.selectbox("改善したい診断結果", list(DIAGNOSIS_ITEMS[category]), key=f"{PREFIX}_diagnosis_{category}")
+    return category, diagnosis
 
 
-def _go_home() -> None:
+def _state_key(mode: str, category: str, diagnosis: str, kind: str) -> str:
+    return f"{PREFIX}_{kind}_{mode}_{category}_{diagnosis}"
+
+
+def _go_home():
     st.session_state.page = "home"
     st.rerun()
 
 
-def _values() -> dict[str, str]:
-    return {
-        "ai_result": st.session_state.practice_ai_result_v3,
-        "stem_fallen": st.session_state.practice_stem_v3,
-        "leaves_dense": st.session_state.practice_dense_v3,
-        "has_support": st.session_state.practice_support_v3,
-        "enough_sunlight": st.session_state.practice_sun_v3,
-    }
-
-
-def _reset_code(key: str) -> None:
-    st.session_state[key] = ORIGINAL_CODE
-    _clear_results()
-
-
-def _check_basic(code: str) -> None:
-    """初級はアドバイス文の変更だけ許可。条件や構造は固定。"""
-    tree = _parse_and_validate(code)
-    if len(tree.body) != 1 or not isinstance(tree.body[0], ast.If):
-        raise PracticeCodeError("初級では、元の if 文を残してアドバイス文を書き換えてください。")
-    clause = tree.body[0]
-    original = _parse_and_validate(ORIGINAL_CODE).body[0]
-    if (ast.dump(clause.test, include_attributes=False)
-            != ast.dump(original.test, include_attributes=False)
-            or len(clause.body) != 1
-            or not isinstance(clause.body[0], ast.Assign)
-            or clause.orelse):
-        raise PracticeCodeError("初級では advice = の後の文章だけを書き換えましょう。")
-    if not clause.body[0].value.value.strip():
-        raise PracticeCodeError("アドバイス文を入力してください。")
-
-
-def _header() -> None:
-    st.markdown('''<style>
-    .program-title{font-size:clamp(24px,3vw,32px);font-weight:800;color:#193c2b;margin:3px 0 6px}
-    .program-sub{font-size:14px;color:#607168;margin-bottom:13px}
-    .st-key-practice_mode_basic_v3 button,.st-key-practice_mode_advanced_v3 button,
-    .st-key-practice_basic_run_v3 button,.st-key-practice_advanced_run_v3 button
-    {background:#2d914e!important;color:#fff!important;border:1px solid #2d914e!important;border-radius:9px!important}
-    .st-key-practice_back_v3 button,.st-key-practice_menu_v3 button
-    {background:transparent!important;color:#7b8580!important;border:0!important;box-shadow:none!important}
-    </style><div class="program-title">プログラムを改善しよう</div>''', unsafe_allow_html=True)
-
-
-def _menu() -> None:
-    st.markdown('<div class="program-sub">取り組む活動を選んでください。</div>', unsafe_allow_html=True)
-    with st.container(border=True):
-        st.markdown("### ① アドバイスの内容を改善する")
-        st.write("プログラムの一部を書き換えて、表示するアドバイスを変更します。")
-        st.code(ORIGINAL_CODE, language="python")
-        if st.button("内容の改善へ", key="practice_mode_basic_v3", use_container_width=True):
-            _switch("basic")
-    with st.container(border=True):
-        st.markdown("### ② 条件分岐を改善する")
-        st.write("if・else などを自分で書き、植物の状態に応じてアドバイスを変えます。")
-        st.code('''if ai_result == "葉が重なっている":
-    if stem_fallen == "はい":
-        advice = "支柱を確認しましょう。"
+def _test_values(diagnosis: str, advanced: bool) -> dict[str, str]:
+    st.markdown("#### ④ 条件を設定して実行する")
+    st.caption("AIの判定を選び、追加の観察情報を入力して、どう表示されるか試します。")
+    other = "（別の判定で試す）"
+    which = st.selectbox("AIの判定（テスト用）", [diagnosis, other], key=f"{PREFIX}_test_ai_{diagnosis}")
+    if which == other:
+        choices = [x for x in list(dict.fromkeys(k for group in DIAGNOSIS_ITEMS.values() for k in group)) if x != diagnosis]
+        ai_result = st.selectbox("ほかの判定", choices, key=f"{PREFIX}_test_other_{diagnosis}")
     else:
-        advice = "葉の重なりを確認しましょう。"''', language="python")
-        if st.button("条件分岐の改善へ", key="practice_mode_advanced_v3", use_container_width=True):
-            _switch("advanced")
-    if st.button("← 1ページ前に戻る", key="practice_back_v3"):
-        _go_home()
-
-
-def _test_inputs(advanced: bool) -> None:
-    st.markdown("#### ③ 条件を設定して実行する")
-    st.selectbox("AIの判定（練習用）", ["葉が重なっている", "良好", "誘引必要"],
-                 key="practice_ai_result_v3", on_change=_clear_results)
+        ai_result = diagnosis
+    values = {"ai_result": ai_result, "stem_fallen": "いいえ", "leaves_dense": "いいえ",
+              "has_support": "はい", "enough_sunlight": "はい", "soil_state": "普通",
+              "leaf_spots": "いいえ", "fruit_color": "緑"}
     if advanced:
-        c1, c2 = st.columns(2)
-        with c1:
-            st.radio("茎が倒れている", ["はい", "いいえ"], horizontal=True,
-                     key="practice_stem_v3", on_change=_clear_results)
-            st.radio("葉が密集している", ["はい", "いいえ"], horizontal=True,
-                     key="practice_dense_v3", on_change=_clear_results)
-        with c2:
-            st.radio("支柱がある", ["はい", "いいえ"], horizontal=True,
-                     key="practice_support_v3", on_change=_clear_results)
-            st.radio("日当たりが十分", ["はい", "いいえ"], horizontal=True,
-                     key="practice_sun_v3", on_change=_clear_results)
+        st.caption("追加の観察情報（AIが自動で判定する項目ではありません）")
+        left, right = st.columns(2)
+        fields = [
+            ("stem_fallen", "茎が倒れている", ["いいえ", "はい"]),
+            ("leaves_dense", "葉が密集している", ["いいえ", "はい"]),
+            ("has_support", "支柱がある", ["はい", "いいえ"]),
+            ("enough_sunlight", "日当たりが十分", ["はい", "いいえ"]),
+            ("soil_state", "土の湿り具合", ["普通", "乾いている", "湿っている"]),
+            ("leaf_spots", "白い斑点が見える", ["いいえ", "はい"]),
+            ("fruit_color", "実の色", ["緑", "黄", "赤"]),
+        ]
+        for i, (var, label, choices) in enumerate(fields):
+            with (left if i % 2 == 0 else right):
+                values[var] = st.selectbox(label, choices, key=f"{PREFIX}_input_{var}")
+    return values
 
 
-def _result(output_key: str) -> None:
-    result = st.session_state.get(output_key)
-    if result is None:
-        return
-    st.markdown("#### ④ 改善前後を比較する")
-    col1, col2 = st.columns(2, gap="medium")
-    for col, name, result_key in ((col1, "改善前", "original"), (col2, "改善後", "improved")):
-        with col:
-            with st.container(border=True):
-                st.markdown(f"**{name}**")
-                value = result[result_key]
-                if value:
-                    st.write(value)
-                else:
-                    st.caption("この条件ではアドバイスが表示されません。")
+def _check_basic_for(code: str, original_code: str) -> None:
+    tree = _parse_and_validate(code)
+    base = _parse_and_validate(original_code)
+    if len(tree.body) != 1 or not isinstance(tree.body[0], ast.If):
+        raise PracticeCodeError("初級では元の if 文を残して、文章だけを書き換えてください。")
+    student, original = tree.body[0], base.body[0]
+    if (ast.dump(student.test, include_attributes=False) != ast.dump(original.test, include_attributes=False)
+            or len(student.body) != 1 or not isinstance(student.body[0], ast.Assign)
+            or student.orelse):
+        raise PracticeCodeError("初級では advice = の後の文章だけを書き換えましょう。")
+    if not student.body[0].value.value.strip():
+        raise PracticeCodeError("アドバイスの文章を入力してください。")
 
 
-def _common_footer() -> None:
-    st.caption("編集内容はこの練習画面だけに適用されます。通常の診断には反映されません。")
-    if st.button("← 1ページ前に戻る", key="practice_back_v3"):
-        _switch("menu")
-
-
-def _basic() -> None:
-    st.markdown("### ① アドバイスの内容を改善する")
-    st.caption("まずは、プログラムの中のアドバイス文だけを自分で書き換えてみよう。")
-    st.markdown("#### ① 改善前のプログラム")
-    st.code(ORIGINAL_CODE, language="python")
-    st.markdown("#### ② アドバイス文を書き換える")
-    st.text_area("Pythonコード", key=BEGINNER_KEY, height=150,
-                 label_visibility="collapsed", on_change=_clear_results)
-    with st.expander("ヒント：どこを書き換える？"):
-        st.write('`advice = "..."` の **" " の中の文章**だけを書き換えましょう。')
-        st.write("`if` と字下げ（行の左の空白）はそのままにしてください。")
-    _test_inputs(advanced=False)
-    if st.button("プログラムを実行する", key="practice_basic_run_v3", use_container_width=True):
-        try:
-            code = st.session_state[BEGINNER_KEY]
-            _check_basic(code)
-            st.session_state["practice_basic_output_v3"] = {
-                "original": run_practice(ORIGINAL_CODE, _values()),
-                "improved": run_practice(code, _values()),
-            }
-        except PracticeCodeError as exc:
-            st.session_state["practice_basic_output_v3"] = None
-            st.warning(f"プログラムを確認してください：{exc}")
-    _result("practice_basic_output_v3")
-    if st.button("編集内容を元に戻す", key="practice_basic_reset_v3"):
-        _reset_code(BEGINNER_KEY)
-        st.rerun()
-    _common_footer()
-
-
-def _advanced() -> None:
-    st.markdown("### ② 条件分岐を改善する")
-    st.caption("条件を追加・変更して、植物の状態に合わせたアドバイスを考えよう。")
-    st.markdown("#### ① 改善前のプログラム")
-    st.code(ORIGINAL_CODE, language="python")
-    st.markdown("#### ② 条件分岐を自分で書き換える")
-    st.text_area("Pythonコード", key=ADVANCED_KEY, height=230,
-                 label_visibility="collapsed", on_change=_clear_results)
-    with st.expander("使える変数と書き方のヒント"):
-        st.markdown("`ai_result`：AIの判定結果")
-        st.markdown("`stem_fallen`：茎が倒れているか（はい／いいえ）")
-        st.markdown("`leaves_dense`：葉が密集しているか（はい／いいえ）")
-        st.markdown("`has_support`：支柱があるか（はい／いいえ）")
-        st.markdown("`enough_sunlight`：日当たりが十分か（はい／いいえ）")
-        st.write("条件には `==`、`!=`、`and`、`or`、`not` が使えます。")
-        st.code('''if ai_result == "葉が重なっている":
-    if stem_fallen == "はい":
-        advice = "支柱を確認しましょう。"
+def _editor(mode: str) -> None:
+    st.markdown("### " + ("① アドバイスの内容を改善する" if mode == "basic" else "② 条件分岐を改善する"))
+    st.info("**改善する目的：** AIの判定に応じたアドバイスを、より具体的で役立つものにしよう。" if mode == "basic"
+            else "**改善する目的：** 同じAI判定でも観察した状態が違えば、アドバイスを変えられるようにしよう。")
+    st.markdown("#### ① どのアドバイスを改善する？")
+    category, diagnosis = _selected()
+    original_code = _original(category, diagnosis)
+    st.caption(f"改善対象：{category} ／ {diagnosis}")
+    st.markdown("#### ② 改善前のプログラムを確認する")
+    st.code(original_code, language="python")
+    st.caption("※ここに表示するアドバイスは教材用の初期例です。実際の診断画面の処理とはまだ連動していません。")
+    st.markdown("#### ③ Pythonコードを自分で書き換える")
+    code_key = _state_key(mode, category, diagnosis, "code")
+    result_key = _state_key(mode, category, diagnosis, "result")
+    st.session_state.setdefault(code_key, original_code)
+    st.text_area("編集するPythonコード", key=code_key, height=170 if mode == "basic" else 270,
+                 label_visibility="collapsed")
+    if mode == "basic":
+        with st.expander("ヒント：どこを書き換える？"):
+            st.write('`advice = "..."` のダブルクォーテーション（`" "`）の中の文章だけを書き換えよう。')
+            st.write("`if` や行の左の空白（字下げ）は、そのままにしてね。")
     else:
-        advice = "葉の重なりを確認しましょう。"''', language="python")
-        st.caption("見本です。編集欄のコードは自動変更されません。")
-    _test_inputs(advanced=True)
-    if st.button("プログラムを実行する", key="practice_advanced_run_v3", use_container_width=True):
+        with st.expander("ヒント：使える変数と条件分岐の書き方"):
+            for variable, meaning in ALLOWED_VARS.items():
+                st.write(f"`{variable}`：{meaning}")
+            st.write("`==`、`!=`、`and`、`or`、`not` を使えます。")
+            st.code(f'''if ai_result == {_safe_code_string(diagnosis)}:
+    if soil_state == "乾いている":
+        advice = "土が乾燥しているか確認しましょう。"
+    else:
+        advice = "ほかの栽培条件も確認しましょう。"''', language="python")
+            st.caption("これは書き方の例です。コードは自動で作成・変更されません。")
+    values = _test_values(diagnosis, mode == "advanced")
+    if st.button("プログラムを実行する", type="primary", key=_state_key(mode, category, diagnosis, "run"), use_container_width=True):
         try:
-            st.session_state["practice_advanced_output_v3"] = {
-                "original": run_practice(ORIGINAL_CODE, _values()),
-                "improved": run_practice(st.session_state[ADVANCED_KEY], _values()),
-            }
+            code = st.session_state[code_key]
+            if mode == "basic":
+                _check_basic_for(code, original_code)
+            before = run_practice(original_code, values)
+            after = run_practice(code, values)
+            st.session_state[result_key] = {"before": before, "after": after, "values": values}
         except PracticeCodeError as exc:
-            st.session_state["practice_advanced_output_v3"] = None
+            st.session_state[result_key] = None
             st.warning(f"プログラムを確認してください：{exc}")
-    _result("practice_advanced_output_v3")
-    if st.button("編集内容を元に戻す", key="practice_advanced_reset_v3"):
-        _reset_code(ADVANCED_KEY)
+    result = st.session_state.get(result_key)
+    if result:
+        st.markdown("#### ⑤ 改善前後のアドバイスを比較する")
+        left, right = st.columns(2)
+        with left:
+            with st.container(border=True):
+                st.markdown("**改善前**")
+                st.write(result["before"] or "（表示なし）")
+        with right:
+            with st.container(border=True):
+                st.markdown("**改善後**")
+                st.write(result["after"] or "（表示なし）")
+        if result["before"] == result["after"]:
+            st.caption("今回のテスト条件では、改善前後の表示が同じです。条件を変えて確かめてみよう。")
+        else:
+            st.caption("表示が変わりました。変更内容が植物の状態に合っているかも考えてみよう。")
+    if st.button("この項目の編集内容を元に戻す", key=_state_key(mode, category, diagnosis, "reset")):
+        st.session_state[code_key] = original_code
+        st.session_state[result_key] = None
         st.rerun()
-    _common_footer()
+    st.caption("この画面は学習用です。変更内容は通常のAI診断、モデル、データベースには反映されません。")
 
 
 def show() -> None:
-    _setup()
-    _header()
-    pending_stage = st.session_state.pop(PENDING_STAGE_KEY, None)
-    if pending_stage in STAGE_OPTIONS:
-        st.session_state[STAGE_PICKER_KEY] = pending_stage
-    # コース選択を常時表示。過去の画面状態が残っていても切り替え可能にする。
-    st.radio(
-        "取り組む活動を選んでください",
-        STAGE_OPTIONS,
-        key=STAGE_PICKER_KEY,
-        horizontal=True,
-    )
-    selection = st.session_state[STAGE_PICKER_KEY]
-    mode = {STAGE_OPTIONS[0]: "menu", STAGE_OPTIONS[1]: "basic", STAGE_OPTIONS[2]: "advanced"}[selection]
-    st.session_state[MODE_KEY] = mode
-    if mode == "basic":
-        _basic()
-    elif mode == "advanced":
-        _advanced()
+    st.markdown("## プログラムを改善しよう")
+    st.write("AIの診断結果に対して、どんなアドバイスを表示するかを決めるプログラムを改善します。")
+    mode = st.radio("取り組む活動を選んでください", MODES,
+                    key=f"{PREFIX}_mode", horizontal=True)
+    if mode == MODES[0]:
+        with st.container(border=True):
+            st.markdown("### ① アドバイスの内容を改善する")
+            st.write("診断結果を選び、`advice =` の文章を書き換える練習です。")
+            if st.button("① 内容の改善へ", use_container_width=True):
+                st.session_state[f"{PREFIX}_mode"] = MODES[1]
+                st.rerun()
+        with st.container(border=True):
+            st.markdown("### ② 条件分岐を改善する")
+            st.write("診断結果を選び、`if`・`else` を自分で書いてアドバイスを出し分ける練習です。")
+            if st.button("② 条件分岐の改善へ", use_container_width=True):
+                st.session_state[f"{PREFIX}_mode"] = MODES[2]
+                st.rerun()
     else:
-        _menu()
+        _editor("basic" if mode == MODES[1] else "advanced")
+    if st.button("← 1ページ前に戻る", key=f"{PREFIX}_back"):
+        if mode == MODES[0]:
+            _go_home()
+        else:
+            st.session_state[f"{PREFIX}_mode"] = MODES[0]
+            st.rerun()
