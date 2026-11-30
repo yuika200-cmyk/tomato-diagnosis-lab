@@ -98,6 +98,17 @@ def show():
         min-height:30px !important;height:30px !important;font-size:13px !important;
         font-weight:500 !important;white-space:nowrap !important;
     }
+    /* マイページのログアウトは控えめなグレー文字 */
+    [data-testid="stMainBlockContainer"]:has(.login-view-marker) .st-key-account_logout button,
+    [data-testid="stMainBlockContainer"]:has(.login-view-marker) .st-key-account_logout button[kind] {
+        background:transparent !important;background-image:none !important;
+        border:0 !important;color:#68776e !important;box-shadow:none !important;
+        font-size:13px !important;font-weight:500 !important;
+        min-height:32px !important;
+    }
+    [data-testid="stMainBlockContainer"]:has(.login-view-marker) .st-key-account_logout button:hover {
+        background:#f2f4f2 !important;color:#536259 !important;
+    }
     [data-testid="stMainBlockContainer"]:has(.login-view-marker) .stLinkButton a {
         background:#278c48 !important;background-image:none !important;
         border:1px solid #278c48 !important;color:#fff !important;
