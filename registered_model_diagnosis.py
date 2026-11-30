@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+from pathlib import Path
 from html import escape
 
 import streamlit as st
@@ -82,49 +83,76 @@ def _prepare_image(uploaded):
 
 
 def _registered_results_iframe(model_url, image_bytes):
-    """TM.js executes client-side; user-supplied labels are output via textContent."""
+    """Runs only the improved TFJS model in the browser with safe text output."""
     model_js = json.dumps(validate_model_url(model_url))
-    image_js = json.dumps("data:image/jpeg;base64," + base64.b64encode(image_bytes).decode("ascii"))
+    photo_js = json.dumps("data:image/jpeg;base64," + base64.b64encode(image_bytes).decode("ascii"))
     html = r'''<!doctype html><html lang="ja"><head><meta charset="utf-8"/>
 <style>
-body{font-family:system-ui,-apple-system,sans-serif;color:#173b2b;margin:0;background:#fff}
-.panel{border:1px solid #d9e6dd;border-radius:12px;padding:18px;min-height:280px}
-.title{font-size:16px;font-weight:800;margin:0 0 12px}
-#status{font-size:16px;font-weight:750;line-height:1.5;margin:12px 0}
-.line{display:flex;justify-content:space-between;gap:12px;font-size:13px;margin:10px 0 4px}
-.bar{height:10px;background:#e8f1ea;border-radius:8px;overflow:hidden}
-.fill{background:#2f8f47;height:100%;border-radius:8px}
-.note{font-size:12px;color:#6f7f73;line-height:1.5}
+*{box-sizing:border-box}body{font-family:system-ui,-apple-system,sans-serif;color:#173b2b;margin:0;background:#fff}
+.panel{border:1px solid #d9e6dd;border-radius:12px;padding:17px;min-height:260px}
+.head{font-size:14px;font-weight:800;color:#657d6c;margin-bottom:12px}
+.label{font-size:12px;color:#60756a;margin:10px 0 4px}
+#status{font-size:22px;font-weight:800;line-height:1.5;overflow-wrap:anywhere}
+.line{display:flex;justify-content:space-between;gap:12px;font-size:12px;margin:12px 0 5px}
+.bar{height:8px;background:#e8f1ea;border-radius:8px;overflow:hidden}
+.fill{background:#4b9b68;height:100%;border-radius:8px}
+.note{font-size:11px;color:#75847a;line-height:1.5;margin-top:14px}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.3.1/dist/tf.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8/dist/teachablemachine-image.min.js"></script>
-</head><body><div class="panel"><div class="title">改善モデル</div>
-<div id="status">モデルを読み込んでいます…</div><div id="results"></div>
-<p class="note">表示される確率は、正解率や改善効果を保証するものではありません。</p></div>
+</head><body><div class="panel"><div class="head">改善モデル</div>
+<div class="label">AIの判定</div><div id="status">モデルを読み込んでいます…</div>
+<div id="results"></div><div class="note">表示された数値はモデルの予測確率です。正解率ではありません。</div></div>
 <script>
 const url=__URL__, photo=__PHOTO__;
 function node(tag,cls,content){let x=document.createElement(tag);if(cls)x.className=cls;if(content!==undefined)x.textContent=content;return x;}
-(async()=>{
- const s=document.getElementById('status'), box=document.getElementById('results');
- try{
-  if(!window.tmImage)throw Error('AIの読み込みライブラリを取得できません。');
-  const image=new Image();image.src=photo;
-  await new Promise((ok,bad)=>{image.onload=ok;image.onerror=()=>bad(Error('画像を読み込めません。'));});
-  const model=await tmImage.load(url+'model.json',url+'metadata.json');
-  const results=await model.predict(image,false);
-  if(!results.length)throw Error('分類結果がありません。');
-  results.sort((a,b)=>b.probability-a.probability);
-  s.textContent='判定：'+results[0].className;
-  for(const r of results){const pct=Math.max(0,Math.min(100,r.probability*100));
-   const line=node('div','line');line.append(node('span','',r.className),node('strong','',pct.toFixed(1)+'%'));
-   const bar=node('div','bar'),fill=node('div','fill');fill.style.width=pct+'%';bar.append(fill);box.append(line,bar);
-  }
- }catch(e){s.textContent='判定できませんでした。';box.append(node('p','note','公開モデルURLと通信環境を確認してください。'+String(e.message||e)));}
+(async()=>{let s=document.getElementById('status'), box=document.getElementById('results');
+try{if(!window.tmImage)throw Error('AIの読み込みライブラリを取得できません。');
+let image=new Image();image.src=photo;
+await new Promise((ok,bad)=>{image.onload=ok;image.onerror=()=>bad(Error('画像を読み込めません。'));});
+const model=await tmImage.load(url+'model.json',url+'metadata.json');
+const results=await model.predict(image,false);
+if(!results.length)throw Error('分類結果がありません。');
+results.sort((a,b)=>b.probability-a.probability);
+s.textContent=results[0].className;
+for(const r of results){const pct=Math.max(0,Math.min(100,r.probability*100));
+const line=node('div','line');line.append(node('span','',r.className),node('strong','',pct.toFixed(1)+'%'));
+const bar=node('div','bar'),fill=node('div','fill');fill.style.width=pct+'%';bar.append(fill);box.append(line,bar);}
+}catch(e){s.textContent='判定できませんでした。';box.append(node('p','note','モデルURL・ネットワーク・モデル形式を確認してください。'+String(e.message||e)));}
 })();
 </script></body></html>'''
-    html = html.replace("__URL__", model_js).replace("__PHOTO__", image_js)
+    html = html.replace("__URL__", model_js).replace("__PHOTO__", photo_js)
     components.html(html, height=380, scrolling=True)
 
+
+def _observed_labels(model_key):
+    """Read real labels of the local baseline classifier, without inventing categories."""
+    names = []
+    path = Path(__file__).resolve().parent / "models" / model_key / "labels.txt"
+    try:
+        for line in path.read_text(encoding="utf-8-sig").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            parts = line.split(maxsplit=1)
+            name = parts[1] if len(parts) == 2 and parts[0].isdigit() else line
+            if name not in names:
+                names.append(name)
+    except (OSError, ValueError):
+        pass
+    return names
+
+
+def _preview_photo(jpeg):
+    """HTML photo preview avoids project-wide CSS breaking Streamlit st.image."""
+    encoded = base64.b64encode(jpeg).decode("ascii")
+    st.markdown(
+        '<div style="max-width:270px">'
+        '<img alt="比較に使うミニトマトの写真" '
+        'style="width:100%;height:auto;max-height:240px;object-fit:contain;'
+        'border-radius:12px;border:1px solid #d7e4db;display:block" '
+        f'src="data:image/jpeg;base64,{encoded}" />'
+        '</div>', unsafe_allow_html=True)
 
 def _page_style():
     """Limit comparison screen styles to this page, without altering normal diagnosis."""
@@ -171,35 +199,31 @@ def show(predict_three_models):
     if error:
         st.error(error)
     if not models:
-        st.info("比較できる登録モデルがありません。公開モデルか、自分が登録したモデルが必要です。")
-        if st.button("モデルを登録・管理する", key="compare_go_register"):
+        st.info("比較できるモデルがありません。公開モデルか、自分が登録したモデルが必要です。")
+        if st.button("自分のモデルを管理する", key="compare_go_register"):
             _navigate("model_registry")
         if st.button("← AIモデルの改善へ戻る", key="compare_back_empty"):
             _navigate("model_improve")
         return
 
-    labels = []
-    for row in models:
-        visibility = "公開" if row.get("is_public") else "本人のみ"
-        labels.append(f"{row['name']}（{row['model_type']}・{visibility}）")
+    labels = [f"{row['name']}（{row['model_type']}・{'公開' if row.get('is_public') else '本人のみ'}）" for row in models]
     requested_id = st.session_state.pop("compare_requested_model_id", None)
     if requested_id is not None:
         for idx, row in enumerate(models):
             if str(row.get("id")) == str(requested_id):
                 st.session_state.compare_model_select = idx
                 break
+    if st.session_state.get("compare_model_select", 0) not in range(len(models)):
+        st.session_state.compare_model_select = 0
     selected = st.selectbox("比較する改善モデル", range(len(models)), format_func=lambda i: labels[i], key="compare_model_select")
     model = models[selected]
     target = model["model_type"]
+    st.caption(f"今回比較する項目：**{target}**（元の{target}モデルと改善した{target}モデル）")
 
+    # Image persists between reruns, and the uploader disappears once uploaded.
     st.markdown("**比較するミニトマトの写真**")
-    # Keep a validated compressed photo in session state. Once uploaded,
-    # replace the large uploader with a clean photo preview.
-    if "compare_photo_counter" not in st.session_state:
-        st.session_state.compare_photo_counter = 0
-    if "compare_saved_jpeg" not in st.session_state:
-        st.session_state.compare_saved_jpeg = None
-
+    st.session_state.setdefault("compare_photo_counter", 0)
+    st.session_state.setdefault("compare_saved_jpeg", None)
     jpeg = st.session_state.compare_saved_jpeg
     if jpeg is None:
         photo = st.file_uploader(
@@ -207,7 +231,7 @@ def show(predict_three_models):
             key=f"compare_photo_{st.session_state.compare_photo_counter}",
             label_visibility="collapsed",
         )
-        st.caption("学習に使用していない写真で比較しましょう。JPG・PNG・HEIC／最大10MB")
+        st.caption("学習に使用していない写真を選びましょう。JPG・PNG・HEIC／最大10MB")
         if photo is not None:
             try:
                 st.session_state.compare_saved_jpeg = _prepare_image(photo)
@@ -216,38 +240,65 @@ def show(predict_three_models):
             except (ValueError, OSError) as exc:
                 st.warning("写真を確認できませんでした：" + str(exc))
     else:
-        pic, controls = st.columns([1, 2], gap="medium")
-        with pic:
-            # PIL object, rather than raw JPEG bytes, for reliable Streamlit rendering.
-            with Image.open(io.BytesIO(jpeg)) as image:
-                st.image(image.copy(), caption="比較に使用する写真", use_container_width=True)
-        with controls:
-            st.success("写真を選択しました。")
-            st.caption("選択した写真を2つのモデルで比較します。")
+        photo_col, action_col = st.columns([1, 2], gap="medium")
+        with photo_col:
+            _preview_photo(jpeg)
+        with action_col:
+            st.markdown("**写真を選択しました**")
+            st.caption("この写真を元のモデル・改善モデルの両方で診断します。")
             if st.button("写真を変更する", key="compare_change_photo"):
                 st.session_state.compare_saved_jpeg = None
                 st.session_state.compare_photo_counter += 1
                 st.session_state.pop("compare_run_token", None)
                 st.rerun()
 
+        # Human evaluation is independent of the model's predictions.
+        st.markdown("**実際の植物はどのような状態ですか？（任意）**")
+        observed_options = ["分からない"] + _observed_labels(MODEL_KEYS[target]) + ["その他・分類に当てはまらない"]
+        observed = st.selectbox(
+            "写真を観察して選択", observed_options,
+            key=f"compare_observed_{MODEL_KEYS[target]}", label_visibility="collapsed",
+        )
+        st.caption("AIの結果だけで判断せず、写真や栽培記録をもとに考えましょう。")
+
+        run_key = (str(model["id"]), jpeg)
         if st.button("2つのモデルで比較する", type="primary", use_container_width=True, key="compare_run"):
-            st.session_state["compare_run_token"] = (str(model["id"]), jpeg)
-        if st.session_state.get("compare_run_token") == (str(model["id"]), jpeg):
+            st.session_state.compare_run_token = run_key
+        if st.session_state.get("compare_run_token") == run_key:
             st.markdown("### 比較結果")
+            st.caption(f"比較項目：{target}　｜　改善前と改善後のAI判定")
             left, right = st.columns(2, gap="medium")
+            baseline_label = None
             with left:
                 with st.container(border=True):
-                    st.markdown("**元のモデル**")
+                    st.markdown("**元のモデル（改善前）**")
+                    st.caption("AIの判定")
                     try:
-                        original = predict_three_models(io.BytesIO(jpeg), include_fruit=True)
-                        base = original[MODEL_KEYS[target]]
-                        st.markdown("**判定：** " + escape(str(base["label"])))
-                        st.caption(f"判定確率：{base['score']*100:.1f}%")
-                        st.progress(max(0.0, min(1.0, base["score"])))
+                        prediction = predict_three_models(io.BytesIO(jpeg), include_fruit=(target == "実"))
+                        baseline = prediction[MODEL_KEYS[target]]
+                        baseline_label = str(baseline["label"])
+                        pct = float(baseline["score"]) * 100
+                        st.markdown(f"#### {escape(baseline_label)}")
+                        st.caption(f"予測確率：{pct:.1f}%")
+                        st.progress(max(0.0, min(1.0, pct / 100)))
                     except Exception:
-                        st.error("元のモデルを読み込めませんでした。モデルファイルを確認してください。")
+                        st.error("元のモデルで判定できませんでした。モデルファイルを確認してください。")
             with right:
                 _registered_results_iframe(model["model_url"], jpeg)
-            st.info("判定が変化しただけでは精度向上とは言えません。実際の状態と照合し、複数の未学習画像で評価しましょう。")
+            if observed != "分からない":
+                if observed == "その他・分類に当てはまらない":
+                    st.info("この写真の状態は既存の分類に当てはまりません。判定結果を観察と照らし合わせて検討しましょう。")
+                elif baseline_label is not None:
+                    match = baseline_label == observed
+                    st.info(
+                        f"観察した状態：{observed}。元のモデルの判定は"
+                        + ("観察結果と一致しています。" if match else "観察結果と一致していません。")
+                        + " 改善モデルについても、右側の判定と比べてみましょう。"
+                    )
+            else:
+                st.info("写真の観察結果と2つのAI判定を見比べましょう。")
+            st.caption("予測確率の高さや、1枚の写真での一致だけでは精度向上とは言えません。別の未学習画像でも確認しましょう。")
+            if target == "実":
+                st.caption("実が写っている写真で比較してください。実がない場合の判定は参考にできません。")
     if st.button("← AIモデルの改善へ戻る", key="compare_back"):
         _navigate("model_improve")
