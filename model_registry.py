@@ -109,6 +109,26 @@ def _styles():
           border-radius:9px!important;min-height:42px!important;font-size:14px!important;
           font-weight:750!important;box-shadow:none!important;
       }
+      /* Public model list: quiet grey text-only back button. */
+      div[data-testid="stMainBlockContainer"]:has(.model-reg-title)
+        .st-key-public_models_back button {
+          background:transparent!important;
+          background-image:none!important;
+          color:#7a8680!important;
+          border:none!important;
+          box-shadow:none!important;
+          padding-left:0!important;
+          padding-right:0!important;
+          min-height:30px!important;
+          font-size:13px!important;
+          font-weight:500!important;
+        }
+      div[data-testid="stMainBlockContainer"]:has(.model-reg-title)
+        .st-key-public_models_back button:hover {
+          background:transparent!important;
+          color:#55645c!important;
+          border:none!important;
+        }
       /* Green primary submit regardless of inherited global red button rules. */
       div[data-testid="stMainBlockContainer"]:has(.model-reg-title)
         [data-testid="stFormSubmitButton"] button {
@@ -319,7 +339,7 @@ def show_public():
     except Exception as exc:
         # Keep technical information in server logs rather than displaying it to visitors.
         logging.getLogger(__name__).exception("Public model listing failed")
-        st.warning("公開モデルの一覧を取得できませんでした。公開モデルを登録するか、通信状況を確認し、もう一度お試しください。")
+        st.info("公開モデルの一覧を取得できませんでした。公開モデルを登録するか、通信状況を確認し、もう一度お試しください。")
         if st.button("一覧を再読み込み", key="public_models_retry", use_container_width=True):
             st.rerun()
         rows = None
