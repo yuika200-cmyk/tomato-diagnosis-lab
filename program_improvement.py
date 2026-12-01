@@ -6,6 +6,10 @@ app.py から program_improvement.show() で呼び出します。
 
 import html
 import ast
+import json
+import re
+from urllib.parse import urlsplit
+from urllib.request import urlopen
 import streamlit as st
 
 GREEN = "#3D8162"
@@ -196,37 +200,118 @@ def _format_code(variable, labels, texts):
     return "\n".join(lines)
 
 
+# 登録モデルとその分類名は実データから取得する（推測しない）。
+_MODEL_ID = re.compile(r"/models/([A-Za-z0-9_-]+)/?")
+
+
+def _registered_models(category):
+    """現在のログイン利用者の登録モデルのみ取得。DBのRLSにも従う。"""
+    try:
+        import history_cloud
+        db = history_cloud.client()
+        user = history_cloud.user()
+        if db is None:
+            return [], "モデル登録のデータベースに接続できません。"
+        if user is None:
+            return [], "改善したモデルを選ぶにはログインしてください。"
+        db_category = "株全体" if category == "全体" else category
+        rows = (db.table("model_registrations")
+                .select("id,name,model_type,model_url,created_at")
+                .eq("user_id", str(user.id))
+                .eq("model_type", db_category)
+                .order("created_at", desc=True).execute().data or [])
+        return rows, None
+    except Exception:
+        return [], "登録済みモデルを取得できませんでした。接続状態を確認してください。"
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def _registered_labels(model_url):
+    """TMのmetadata.jsonに定義された実際の分類名を読み取る。"""
+    parsed = urlsplit(str(model_url or "").strip())
+    if (parsed.scheme != "https" or parsed.hostname != "teachablemachine.withgoogle.com"
+            or parsed.username or parsed.password or parsed.port or parsed.query or parsed.fragment):
+        raise ValueError("登録されたモデルURLが正しくありません。")
+    match = _MODEL_ID.fullmatch(parsed.path)
+    if not match:
+        raise ValueError("登録されたモデルURLが正しくありません。")
+    metadata_url = f"https://teachablemachine.withgoogle.com/models/{match.group(1)}/metadata.json"
+    try:
+        with urlopen(metadata_url, timeout=8) as response:
+            data = response.read(128 * 1024 + 1)
+        if len(data) > 128 * 1024:
+            raise ValueError("分類データが大きすぎます。")
+        metadata = json.loads(data.decode("utf-8"))
+        raw_labels = metadata.get("labels", [])
+        if not isinstance(raw_labels, list):
+            raise ValueError("モデルの分類名を読み取れませんでした。")
+        labels = [str(x).strip() for x in raw_labels if isinstance(x, str) and str(x).strip()]
+        if not labels or len(labels) > 60 or len(set(labels)) != len(labels):
+            raise ValueError("分類名を確認できませんでした。")
+        return labels
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError("Teachable Machineから分類名を取得できませんでした。モデルの公開状態やURLをご確認ください。") from exc
+
+
+def _select_advice_model():
+    st.markdown('<div class="pi-step"><span class="pi-circle">1</span>改善するモデルを選ぼう</div>', unsafe_allow_html=True)
+    source = st.radio("使用するモデル", ["標準モデル", "改善したモデル"], horizontal=True,
+                      key="pi_advice_source")
+    category = st.radio("モデルの種類", ["全体", "葉", "実"], horizontal=True,
+                        key="pi_advice_category")
+    if source == "標準モデル":
+        return ("standard:" + category, category, list(ADVICE[category]), ADVICE[category])
+
+    models, error = _registered_models(category)
+    if error:
+        st.warning(error)
+        return None
+    if not models:
+        st.info(f"登録済みの{category}モデルがありません。「AIモデルを登録する」で登録すると選べます。")
+        return None
+    by_id = {str(m["id"]): m for m in models}
+    model_id = st.selectbox("登録済みの改善モデル", list(by_id),
+                            format_func=lambda mid: str(by_id[mid].get("name") or "名称未設定"),
+                            key="pi_registered_model_id")
+    if not model_id:
+        return None
+    selected = by_id[model_id]
+    try:
+        labels = _registered_labels(selected.get("model_url"))
+    except ValueError as exc:
+        st.error(str(exc))
+        return None
+    st.caption(f"選択中：{selected.get('name', '')} ／ 分類 {len(labels)}件（登録モデルから取得）")
+    defaults = {name: ADVICE[category].get(name, "この診断結果に合うアドバイスを入力してください。") for name in labels}
+    return ("registered:" + model_id, category, labels, defaults)
+
+
 def _show_advice():
     st.markdown('<div class="pi-title">アドバイスの内容を改善する</div>', unsafe_allow_html=True)
-    st.caption("プログラム編集版｜標準モデル・改善モデル／全体・葉・実")
-    st.markdown('<div class="pi-step"><span class="pi-circle">1</span>改善するモデルを選ぼう</div>', unsafe_allow_html=True)
-    source = st.radio("使用するモデル", ["標準モデル", "改善したモデル"], horizontal=True, key="pi_advice_source")
-    model = st.radio("モデルの種類", ["全体", "葉", "実"], horizontal=True, key="pi_advice_category")
-
-    if source == "改善したモデル":
-        st.info("改善したモデルのアドバイスを試す画面です。登録済みモデルの自動取得はまだ接続されていないため、現在は標準モデルの分類名を使います。")
-
-    labels = list(ADVICE[model])
-    variable = {"全体": "whole_result", "葉": "leaf_result", "実": "fruit_result"}[model]
+    selected = _select_advice_model()
+    if selected is None:
+        _back()
+        return
+    identity, category, labels, defaults = selected
+    variable = {"全体": "whole_result", "葉": "leaf_result", "実": "fruit_result"}[category]
     st.markdown('<div class="pi-step"><span class="pi-circle">2</span>プログラムを書き換えよう</div>', unsafe_allow_html=True)
-    st.caption("モデルのすべての分類を表示しています。緑の枠内の文章だけ書き換えられます。")
-
+    st.caption("選んだモデルの分類をすべて表示します。緑の枠内の文章だけ変更できます。")
+    # 登録モデルIDをキーに含め、異なるモデル間で変更内容が混ざるのを防ぐ。
     edits = {}
     with st.container(key="pi_code_editor"):
         st.markdown('<div class="pi-code-head">Python ｜ 条件分岐（学習用）</div>', unsafe_allow_html=True)
         for i, label in enumerate(labels):
             prefix = "if" if i == 0 else "elif"
-            _line(f'{prefix} {variable} == "{label}":')
-            # コードのインデントに合わせて短い固定文字列と入力欄を同じ行に表示。
+            _line(f'{prefix} {variable} == {label!r}:')
             a, b = st.columns([1.3, 5.3], vertical_alignment="center", gap="small")
             with a:
                 _line('    advice = "')
             with b:
                 edits[label] = st.text_input(
-                    f"{label} のアドバイス",
-                    value=ADVICE[model][label],
-                    label_visibility="collapsed",
-                    key=f"pi_edit_{source}_{model}_{i}",
+                    f"{label} のアドバイス", value=defaults[label], label_visibility="collapsed",
+                    key=f"pi_edit_v2_{identity}_{i}",
                 )
         _line('else:')
         _line('    advice = "診断結果に対応するアドバイスが未設定です。"')
@@ -234,18 +319,19 @@ def _show_advice():
 
     with st.expander("書き換え後のPythonプログラム全体を見る"):
         st.code(_format_code(variable, labels, edits), language="python")
-    st.caption("※ 表示されているのは、本体アプリのアドバイス処理を if / elif / else に置き換えた学習用コードです。")
+    st.caption("※ 条件分岐は教材用の表現です。モデル自体の学習内容は変更されません。")
 
     st.markdown('<div class="pi-step"><span class="pi-circle">3</span>実行して比較しよう</div>', unsafe_allow_html=True)
-    test_label = st.selectbox("試す診断結果", labels, key=f"pi_test_label_{source}_{model}")
-    if st.button("▶ プログラムを実行する", type="primary", use_container_width=True, key="pi_execute_advice"):
-        if not all(s.strip() for s in edits.values()):
+    test_label = st.selectbox("試す診断結果", labels, key=f"pi_test_label_v2_{identity}")
+    if st.button("▶ プログラムを実行する", type="primary", use_container_width=True,
+                 key="pi_execute_advice"):
+        if not all(value.strip() for value in edits.values()):
             st.error("空欄のアドバイスがあります。文章を入力してください。")
         else:
-            st.session_state["pi_comparison"] = (source, model, test_label, ADVICE[model][test_label], edits[test_label])
-    data = st.session_state.get("pi_comparison")
-    if data and data[:3] == (source, model, test_label):
-        _, _, _, before, after = data
+            st.session_state["pi_comparison"] = (identity, test_label, defaults[test_label], edits[test_label])
+    result = st.session_state.get("pi_comparison")
+    if result and result[:2] == (identity, test_label):
+        _, _, before, after = result
         left, right = st.columns(2)
         with left:
             with st.container(border=True):
@@ -255,7 +341,7 @@ def _show_advice():
             with st.container(border=True):
                 st.markdown("**変更後**")
                 st.write(after)
-        st.caption("実行結果は文字列を選ぶ模擬動作です。本体のAI診断・他の利用者のアドバイスは変更しません。")
+        st.caption("この比較は学習用の模擬実行です。変更はこの画面の操作中のみ保持され、本番のAI診断やほかの利用者には反映されません。")
     _back()
 
 
