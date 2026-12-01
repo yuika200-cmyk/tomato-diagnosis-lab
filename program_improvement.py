@@ -39,11 +39,11 @@ def _apply_styles():
 .pi-preview {{background:#f4f8f4;border:1px solid #e2ece3;border-radius:12px;padding:14px 17px;color:#31483a;}}
 .pi-small-note {{font-size:.86rem;color:#708075;}}
 /* 選択画面だけで使用するデザイン */
-.pi-main-title {font-size:2rem;font-weight:800;color:#073c30;margin:1.5rem 0 1rem;}
-.pi-desc {font-size:1rem;color:#25352f;margin-bottom:1rem;}
-.pi-card-title {display:flex;align-items:center;gap:.65rem;font-size:1.16rem;font-weight:780;color:#103b30;min-height:3.6rem;}
-.pi-circle {display:inline-grid;place-items:center;background:#e2f0e1;border-radius:100%;width:2.8rem;height:2.8rem;flex-shrink:0;font-size:1.35rem;}
-.pi-card-desc {min-height:3.9rem;font-size:.96rem;color:#293a31;margin:.8rem 0 1rem;}
+.pi-main-title {{font-size:2rem;font-weight:800;color:#073c30;margin:1.5rem 0 1rem;}}
+.pi-desc {{font-size:1rem;color:#25352f;margin-bottom:1rem;}}
+.pi-card-title {{display:flex;align-items:center;gap:.65rem;font-size:1.16rem;font-weight:780;color:#103b30;min-height:3.6rem;}}
+.pi-circle {{display:inline-grid;place-items:center;background:#e2f0e1;border-radius:100%;width:2.8rem;height:2.8rem;flex-shrink:0;font-size:1.35rem;}}
+.pi-card-desc {{min-height:3.9rem;font-size:.96rem;color:#293a31;margin:.8rem 0 1rem;}}
 </style>
 """,
         unsafe_allow_html=True,
