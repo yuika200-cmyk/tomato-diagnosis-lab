@@ -80,28 +80,62 @@ def _back():
 
 
 def _show_advice():
-    st.title("アドバイスの内容を改善する")
-    st.caption("診断結果に対するアドバイスを、より具体的で分かりやすい文章にしましょう。")
-    st.markdown('<div class="pi-step"><span class="pi-stepno">1</span>改善する診断結果を選ぼう</div>', unsafe_allow_html=True)
-    selected = st.selectbox("診断結果", list(EXAMPLES), format_func=lambda x: f"{x}（{EXAMPLES[x]['group']}）", key="pi_advice_selected")
-    st.markdown('<div class="pi-preview"><span class="pi-small-note">現在のアドバイス</span><br>' + html.escape(EXAMPLES[selected]["advice"]) + '</div>', unsafe_allow_html=True)
-    st.write("")
-    st.divider()
-    st.markdown('<div class="pi-step"><span class="pi-stepno">2</span>アドバイスを書き換えよう</div>', unsafe_allow_html=True)
-    revised = st.text_area("改善後のアドバイス", value=EXAMPLES[selected]["advice"], height=115, key="pi_advice_text_"+selected)
-    st.write("")
-    st.divider()
-    st.markdown('<div class="pi-step"><span class="pi-stepno">3</span>改善した結果を確認しよう</div>', unsafe_allow_html=True)
-    if st.button("▶ 表示を確認する", type="primary", use_container_width=True, key="pi_advice_run"):
-        st.session_state["pi_advice_preview"] = (selected, revised)
-    if "pi_advice_preview" in st.session_state:
-        result, advice = st.session_state["pi_advice_preview"]
+    st.markdown('<div class="pi-main-title">アドバイスの内容を改善する</div>', unsafe_allow_html=True)
+
+    st.markdown('<div class="pi-step"><span class="pi-stepno">1</span>改善するモデルを選ぼう</div>', unsafe_allow_html=True)
+    source = st.radio(
+        "モデルの種類", ["標準モデル", "改善したモデル"],
+        horizontal=True, key="pi_model_source",
+    )
+    if source == "標準モデル":
+        model = st.radio("モデル", ["全体", "葉", "実"], horizontal=True, key="pi_standard_model")
+        labels = [name for name, item in EXAMPLES.items() if item["group"] == model]
+        model_name = f"標準・{model}モデル"
+        st.caption("研究で作成した標準モデルの分類を使用します。")
+    else:
+        st.caption("改善したモデルの情報を入力して試せます。モデル登録データとの自動連携は未実装です。")
+        model_name = st.text_input("改善したモデルの名前", placeholder="例：葉モデル 改善版A", key="pi_custom_model_name")
+        class_text = st.text_input(
+            "モデルの分類名（カンマ区切り）",
+            placeholder="例：良好, 黄化, 白斑点", key="pi_custom_class_names",
+        )
+        labels = list(dict.fromkeys(x.strip() for x in class_text.replace("、", ",").split(",") if x.strip()))
+        if not model_name.strip() or not labels:
+            st.info("モデル名と分類名を入力すると、プログラムを編集できます。")
+            _back()
+            return
+
+    st.markdown('<div class="pi-step"><span class="pi-stepno">2</span>改善する診断結果を選ぼう</div>', unsafe_allow_html=True)
+    selected = st.selectbox("診断結果", labels, key=f"pi_advice_class_{source}_{model_name}")
+    default_advice = EXAMPLES.get(selected, {}).get("advice", "植物の状態をよく観察しましょう。")
+    editor_key = f"pi_advice_code_{source}_{model_name}_{selected}"
+
+    st.markdown('<div class="pi-step"><span class="pi-stepno">3</span>プログラムを書き換えよう</div>', unsafe_allow_html=True)
+    st.caption("Pythonの形を確認しながら、引用符の中のアドバイス文だけを編集しましょう。")
+    with st.container(border=True):
+        st.markdown("**Python｜アドバイスを表示するプログラム（学習用）**")
+        st.code(f'if 診断結果 == {selected!r}:', language="python")
+        revised = st.text_area(
+            '    アドバイス = "（この中の文章を書き換える）"',
+            value=default_advice, height=90, key=editor_key,
+        )
+        st.code('    print(アドバイス)', language="python")
+        with st.expander("変更したPythonコード全体を確認する"):
+            st.code(f"if 診断結果 == {selected!r}:\n    アドバイス = {revised!r}\n    print(アドバイス)", language="python")
+    st.caption("条件式と命令は固定し、文字列だけを編集する教材です。")
+
+    st.markdown('<div class="pi-step"><span class="pi-stepno">4</span>実行結果を確認しよう</div>', unsafe_allow_html=True)
+    if st.button("▶ プログラムを実行する", type="primary", use_container_width=True, key="pi_advice_run", disabled=not revised.strip()):
+        st.session_state["pi_advice_preview"] = (source, model_name, selected, revised)
+    result = st.session_state.get("pi_advice_preview")
+    if result:
+        result_source, result_model, result_class, result_advice = result
         with st.container(border=True):
-            st.markdown("**🌿 AI診断結果（表示例）**")
-            st.caption(f"診断：{result}")
+            st.markdown("**🌿 実行結果（表示例）**")
+            st.caption(f"{result_source} ／ {result_model} ／ 診断：{result_class}")
             st.markdown("**栽培アドバイス**")
-            st.write(advice)
-        st.caption("※ 学習用の表示例です。本番のアプリやAIモデルは変更しません。")
+            st.write(result_advice)
+        st.caption("※ 学習用の模擬実行です。AIモデルの再学習や、ほかの利用者のアプリへの反映は行いません。")
     _back()
 
 
