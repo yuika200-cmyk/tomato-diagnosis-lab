@@ -9,7 +9,7 @@ import ast
 import streamlit as st
 
 GREEN = "#3D8162"
-VERSION = "2026-12-02-free-code-editor-v4"  # 公開画面で反映確認するための識別子
+VERSION = "2026-12-02-single-editor-v5"  # 公開画面で反映確認するための識別子
 
 # 現行 app.py の ADVICE_RULES にある分類名・文面を基にした教材用初期値。
 # AIモデルの実際の分類名を変える場合は、この辞書も合わせて更新する。
@@ -279,8 +279,9 @@ def _show_conditions():
     editor_key = f"pi_free_code_{source}_{model}"
     if editor_key not in st.session_state:
         st.session_state[editor_key] = _condition_template(model)
+    st.markdown("**②の編集方式：コード全体を1つの枠で自由に編集**")
     st.markdown('<div class="pi-code-head">Python ｜ 条件分岐（編集用）</div>', unsafe_allow_html=True)
-    st.text_area("Pythonコード", key=editor_key, height=420, label_visibility="collapsed",
+    st.text_area("Pythonコード", key=editor_key, height=480, label_visibility="collapsed",
                  help="コード全体を書き換えられます。安全のため、模擬実行できる命令は if/elif/else、adviceへの文字列代入、print(advice) のみです。")
     code = st.session_state[editor_key]
     st.caption("模擬実行は if / elif / else、== / !=、advice = 文字列、print(advice) に対応します。実際のAI診断プログラムは書き換えません。")
