@@ -9,7 +9,7 @@ import ast
 import streamlit as st
 
 GREEN = "#3D8162"
-VERSION = "2026-12-02-editor-v6"  # 公開画面で反映確認するための識別子
+VERSION = "2026-12-02-style-v7"  # 公開画面で反映確認するための識別子
 
 # 現行 app.py の ADVICE_RULES にある分類名・文面を基にした教材用初期値。
 # AIモデルの実際の分類名を変える場合は、この辞書も合わせて更新する。
@@ -56,51 +56,100 @@ OPTIONS = {
 
 
 def _styles():
-    # CSS は f-string ではなく通常の文字列を使用する（{} の NameError 防止）。
+    """本体の診断・記録画面に合わせた、ページ内だけのデザイン。"""
+    # CSSはf-stringにしない。PythonがCSSの波かっこを解釈しないようにする。
     css = """
 <style>
-.pi-title {font-size:1.65rem;font-weight:800;color:#163b30;margin:.3rem 0 .8rem;line-height:1.4}
-.pi-step {font-size:1.05rem;font-weight:750;color:#233e31;margin:.6rem 0 .4rem}
-.pi-circle {display:inline-grid;place-items:center;background:#e7f1e9;color:__GREEN__;border-radius:50%;width:2rem;height:2rem;margin-right:.55rem}
-.pi-card-title {font-size:1.03rem;font-weight:760;color:#163b30;margin:0 0 .6rem}
-.pi-card-desc {font-size:.9rem;color:#425249;min-height:2.8rem;line-height:1.5}
-.pi-code-head {font-size:.82rem;color:#677b70;margin-bottom:.35rem}
-.pi-code-line {font-family:Consolas,'Noto Sans Mono',monospace;font-size:.91rem;line-height:1.7;white-space:pre-wrap;color:#28352e}
-.pi-note {font-size:.82rem;color:#68786d}
-.st-key-pi_code_editor {background:#f6f8f7;border:1px solid #e0e9e1;border-radius:12px;padding:1rem .9rem}
-.st-key-pi_code_editor [data-testid="stTextInput"] input {font-family:Consolas,'Noto Sans Mono',monospace;font-size:.9rem;border:1px solid #99bea8;border-radius:6px;min-height:2.15rem;padding:.3rem .55rem}
-.st-key-pi_code_editor [data-testid="stTextInput"] {margin:0}
-.st-key-pi_code_editor [data-testid="stVerticalBlock"] {gap:.35rem}
-</style>
-""".replace("__GREEN__", GREEN)
-    css = css.replace('</style>', """
-.st-key-pi_condition_code_editor {background:#f6f8f7;border:1px solid #e0e9e1;border-radius:12px;padding:1rem .9rem}
-.st-key-pi_condition_code_editor [data-testid="stTextInput"] input {font-family:Consolas,monospace;font-size:.9rem;border:1px solid #99bea8;border-radius:6px}
-.st-key-pi_condition_code_editor [data-testid="stVerticalBlock"] {gap:.3rem}
-/* ② コード編集欄を読みやすくする。通常の textarea は構文色分け非対応。 */
-div[class*="st-key-pi_free_code_"] textarea {
+/* 同じアプリの他画面に影響しないよう本画面だけに限定 */
+.st-key-pi_root {
+    --pi-green: #3D8162;
+    --pi-dark: #28463A;
+    --pi-border: #DCE9E0;
+    --pi-pale: #F5F9F6;
+    color: #293E33;
+}
+.st-key-pi_root .pi-title {
+    font-size: 1.50rem; font-weight: 750; color: #28463A;
+    margin: .15rem 0 .65rem; line-height: 1.45;
+}
+.st-key-pi_root .pi-step {
+    font-size: 1.02rem; font-weight: 700; color: #28463A;
+    margin: .5rem 0 .3rem; line-height: 1.5;
+}
+.st-key-pi_root .pi-circle {
+    display: inline-grid; place-items: center; width: 1.9rem; height: 1.9rem;
+    background: #E9F3EC; color: #3D8162; border-radius: 10px;
+    margin-right: .55rem; font-weight: 750;
+}
+.st-key-pi_root .pi-card-title {
+    font-size: 1rem; font-weight: 750; color: #28463A;
+    margin: 0 0 .5rem; line-height: 1.5;
+}
+.st-key-pi_root .pi-card-desc {
+    font-size: .92rem; color: #586A60; min-height: 2.6rem;
+    line-height: 1.6;
+}
+.st-key-pi_root .pi-code-head {font-size: .87rem; color: #63766B; margin-bottom: .3rem;}
+.st-key-pi_root .pi-code-line {
+    font-family: Consolas, 'Noto Sans Mono', monospace;
+    font-size: .96rem; line-height: 1.65; white-space: pre-wrap; color: #293E33;
+}
+.st-key-pi_root .pi-note {font-size: .85rem; color: #68796F;}
+/* タブ、選択欄、ボタンのアクセント */
+.st-key-pi_root button[kind="primary"] {
+    background: #3D8162 !important; border-color: #3D8162 !important;
+    color: #fff !important; font-weight: 700;
+}
+.st-key-pi_root button[kind="primary"]:hover {
+    background: #326B51 !important; border-color: #326B51 !important;
+}
+.st-key-pi_root button:not([kind="primary"]) {border-radius: 9px;}
+.st-key-pi_root [data-testid="stRadio"] label,
+.st-key-pi_root [data-testid="stSelectbox"] label,
+.st-key-pi_root [data-testid="stTextInput"] label {
+    color: #354C3F;
+}
+.st-key-pi_root [data-testid="stVerticalBlockBorderWrapper"] {
+    border-color: #DCE9E0;
+    border-radius: 13px;
+}
+/* ① コードと穴埋め欄 */
+.st-key-pi_code_editor {
+    background: #F5F9F6; border: 1px solid #DCE9E0;
+    border-radius: 12px; padding: .9rem .85rem;
+}
+.st-key-pi_code_editor [data-testid="stTextInput"] input {
+    font-family: Consolas, 'Noto Sans Mono', monospace;
+    font-size: .96rem; min-height: 2.3rem; padding: .32rem .55rem;
+    border: 1px solid #AACBBB; border-radius: 7px;
+    background: #fff; color: #293E33;
+}
+.st-key-pi_code_editor [data-testid="stVerticalBlock"] {gap: .3rem;}
+/* ② 編集欄：周囲の画面と同じ柔らかい緑、読みやすい文字 */
+.st-key-pi_root div[class*="st-key-pi_free_code_"] textarea {
     font-family: Consolas, 'Noto Sans Mono CJK JP', 'Courier New', monospace !important;
-    font-size: 17px !important;
-    line-height: 1.8 !important;
-    letter-spacing: 0.01em;
-    color: #20382c !important;
-    background: #fbfdfa !important;
-    border: 1.5px solid #a8c9b4 !important;
+    font-size: 17px !important; line-height: 1.75 !important;
+    color: #293E33 !important; background: #FBFDFC !important;
+    border: 1.5px solid #AACBBB !important; border-radius: 10px !important;
     tab-size: 4;
 }
-div[class*="st-key-pi_free_code_"] textarea:focus {
+.st-key-pi_root div[class*="st-key-pi_free_code_"] textarea:focus {
     border-color: #3D8162 !important;
     box-shadow: 0 0 0 1px #3D8162 !important;
 }
-.st-key-pi_color_preview pre, .st-key-pi_color_preview code {
-    font-size: 16px !important;
-    line-height: 1.75 !important;
-}
+/* 色分けしたPythonコードの枠 */
 .st-key-pi_color_preview [data-testid="stCodeBlock"] {
-    border: 1px solid #dce8df;
-    border-radius: 10px;
+    border: 1px solid #DCE9E0; border-radius: 10px; overflow: hidden;
 }
-</style>""")
+.st-key-pi_color_preview pre, .st-key-pi_color_preview code {
+    font-size: 16px !important; line-height: 1.7 !important;
+}
+/* テンプレート復元ボタンは主操作より目立ちすぎない白背景 */
+.st-key-pi_root button[kind="secondary"] {
+    border-color: #C7D9CC; color: #3D8162;
+}
+</style>
+"""
     st.markdown(css, unsafe_allow_html=True)
 
 
@@ -355,13 +404,14 @@ def show():
     _styles()
     # 表示されれば、GitHubにアップロードした新版が読み込まれています。
     st.markdown(f'<div style="text-align:right;font-size:.7rem;color:#91a39a;">画面版 {VERSION}</div>', unsafe_allow_html=True)
-    page = st.session_state.get("pi_page", "choose")
-    if page == "advice":
-        _show_advice()
-    elif page == "conditions":
-        _show_conditions()
-    else:
-        _choose()
+    with st.container(key="pi_root"):
+        page = st.session_state.get("pi_page", "choose")
+        if page == "advice":
+            _show_advice()
+        elif page == "conditions":
+            _show_conditions()
+        else:
+            _choose()
 
 
 if __name__ == "__main__":
