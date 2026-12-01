@@ -8,7 +8,7 @@ import html
 import streamlit as st
 
 GREEN = "#3D8162"
-VERSION = "2026-12-02-code-editor-v2"  # 公開画面で反映確認するための識別子
+VERSION = "2026-12-02-condition-editor-v3"  # 公開画面で反映確認するための識別子
 
 # 現行 app.py の ADVICE_RULES にある分類名・文面を基にした教材用初期値。
 # AIモデルの実際の分類名を変える場合は、この辞書も合わせて更新する。
@@ -72,6 +72,11 @@ def _styles():
 .st-key-pi_code_editor [data-testid="stVerticalBlock"] {gap:.35rem}
 </style>
 """.replace("__GREEN__", GREEN)
+    css = css.replace('</style>', """
+.st-key-pi_condition_code_editor {background:#f6f8f7;border:1px solid #e0e9e1;border-radius:12px;padding:1rem .9rem}
+.st-key-pi_condition_code_editor [data-testid="stTextInput"] input {font-family:Consolas,monospace;font-size:.9rem;border:1px solid #99bea8;border-radius:6px}
+.st-key-pi_condition_code_editor [data-testid="stVerticalBlock"] {gap:.3rem}
+</style>""")
     st.markdown(css, unsafe_allow_html=True)
 
 
@@ -182,35 +187,104 @@ def _show_advice():
     _back()
 
 
+def _branch_match(value, operator, target):
+    """教材用に許可した == / != だけを安全に判定する。"""
+    return value == target if operator == "==" else value != target
+
+
+def _simulate_branch(test_label, branches, fallback):
+    """Python の if / elif / else と同じく上から最初に真になった枝を使う。"""
+    for operator, target, advice in branches:
+        if _branch_match(test_label, operator, target):
+            return advice
+    return fallback
+
+
 def _show_conditions():
-    """これまでの②の試作機能を残す。"""
+    """② 条件分岐と文章を、①と同じコード風画面で編集する。"""
     st.markdown('<div class="pi-title">条件分岐を改善する</div>', unsafe_allow_html=True)
-    st.markdown('<div class="pi-step"><span class="pi-circle">1</span>改善する診断結果を選ぼう</div>', unsafe_allow_html=True)
-    selected = st.selectbox("診断結果", list(EXAMPLES), format_func=lambda x: f"{x}（{EXAMPLES[x]['group']}）", key="pi_condition_label")
-    st.markdown('<div class="pi-step"><span class="pi-circle">2</span>条件分岐を改善しよう</div>', unsafe_allow_html=True)
-    st.write("診断結果のほかに、観察した様子を条件として加えましょう。")
-    st.info("現在のアドバイス：" + EXAMPLES[selected]["advice"])
-    condition = st.selectbox("追加する条件", list(OPTIONS), key="pi_condition")
-    comparison = st.selectbox("どのようなとき？", OPTIONS[condition], key=f"pi_comparison_{condition}")
-    with st.container(border=True):
-        yes = st.text_area("条件に当てはまる場合", value="水やりや日当たりを確認し、育て方を見直しましょう。", key=f"pi_yes_{selected}_{condition}_{comparison}")
-        no = st.text_area("条件に当てはまらない場合", value=EXAMPLES[selected]["advice"], key=f"pi_no_{selected}_{condition}_{comparison}", disabled=condition == "追加条件なし")
-    if condition == "追加条件なし":
-        code = f"if 診断結果 == {selected!r}:\n    advice = {yes!r}"
-    else:
-        code = (f"if 診断結果 == {selected!r}:\n"
-                f"    if 観察情報.get({condition!r}) == {comparison!r}:\n        advice = {yes!r}\n"
-                f"    else:\n        advice = {no!r}")
-    with st.expander("変更したプログラムを見る"):
-        st.code(code, language="python")
-    st.markdown('<div class="pi-step"><span class="pi-circle">3</span>実行結果を確認しよう</div>', unsafe_allow_html=True)
-    observed = st.radio("試す条件", ["当てはまる", "当てはまらない"], horizontal=True, disabled=condition == "追加条件なし", key="pi_observed")
-    if st.button("▶ プログラムを実行する", type="primary", use_container_width=True, key="pi_execute_condition"):
-        st.session_state["pi_condition_output"] = (selected, condition, comparison, observed, yes if observed == "当てはまる" or condition == "追加条件なし" else no)
-    output = st.session_state.get("pi_condition_output")
-    if output and output[:4] == (selected, condition, comparison, observed):
-        st.success("栽培アドバイス：" + output[4])
-    st.caption("学習用の模擬実行です。本体の診断処理は変更しません。")
+    st.markdown('<div class="pi-step"><span class="pi-circle">1</span>改善するモデルを選ぼう</div>', unsafe_allow_html=True)
+    source = st.radio("使用するモデル", ["標準モデル", "改善したモデル"],
+                      horizontal=True, key="pi_condition_source")
+    model = st.radio("モデルの種類", ["全体", "葉", "実"],
+                     horizontal=True, key="pi_condition_category")
+    if source == "改善したモデル":
+        st.info("改善モデルの登録データとの接続はまだ行っていません。現在は標準モデルと同じ分類を使う練習画面です。")
+
+    labels = list(ADVICE[model])
+    variable = {"全体": "whole_result", "葉": "leaf_result", "実": "fruit_result"}[model]
+    st.markdown('<div class="pi-step"><span class="pi-circle">2</span>プログラムを書き換えよう</div>', unsafe_allow_html=True)
+    st.caption("条件（== / != と分類名）とアドバイス文を変更できます。上から順に判定されます。")
+
+    branches = []
+    with st.container(key="pi_condition_code_editor"):
+        st.markdown('<div class="pi-code-head">Python ｜ 条件分岐（学習用）</div>', unsafe_allow_html=True)
+        for i, label in enumerate(labels):
+            prefix = "if" if i == 0 else "elif"
+            a, b, c, d = st.columns([2.9, .85, 3.25, .2], vertical_alignment="center", gap="small")
+            with a:
+                _line(f"{prefix} {variable}")
+            with b:
+                operator = st.selectbox(f"{i+1}番目の比較", ["==", "!="],
+                                        label_visibility="collapsed", key=f"pi_cond_operator_{source}_{model}_{i}")
+            with c:
+                target = st.selectbox(f"{i+1}番目の分類", labels, index=i,
+                                      label_visibility="collapsed", key=f"pi_cond_target_{source}_{model}_{i}")
+            with d:
+                _line(":")
+            x, y = st.columns([1.35, 5.3], vertical_alignment="center", gap="small")
+            with x:
+                _line('    advice = "')
+            with y:
+                advice = st.text_input(
+                    f"{i+1}番目のアドバイス", value=ADVICE[model][label],
+                    label_visibility="collapsed", key=f"pi_cond_advice_{source}_{model}_{i}")
+            branches.append((operator, target, advice))
+        _line("else:")
+        x, y = st.columns([1.35, 5.3], vertical_alignment="center", gap="small")
+        with x:
+            _line('    advice = "')
+        with y:
+            fallback = st.text_input(
+                "その他の場合のアドバイス", value="診断結果に対応するアドバイスが未設定です。",
+                label_visibility="collapsed", key=f"pi_cond_fallback_{source}_{model}")
+        _line("print(advice)")
+
+    generated = []
+    for i, (operator, target, advice) in enumerate(branches):
+        prefix = "if" if i == 0 else "elif"
+        generated.append(f"{prefix} {variable} {operator} {target!r}:")
+        generated.append(f"    advice = {advice!r}")
+    generated += ["else:", f"    advice = {fallback!r}", "print(advice)"]
+    with st.expander("編集したPythonコード全体を確認する"):
+        st.code("\n".join(generated), language="python")
+    st.caption("※ 本体アプリの辞書型の処理を、学習用に if / elif / else で表現しています。")
+
+    st.markdown('<div class="pi-step"><span class="pi-circle">3</span>実行して比較しよう</div>', unsafe_allow_html=True)
+    test_label = st.selectbox("試す診断結果", labels, key=f"pi_cond_test_{source}_{model}")
+    if st.button("▶ プログラムを実行する", type="primary", use_container_width=True,
+                 key="pi_execute_condition"):
+        if not all(advice.strip() for _, _, advice in branches) or not fallback.strip():
+            st.error("空欄のアドバイスがあります。文章を入力してください。")
+        else:
+            result = _simulate_branch(test_label, branches, fallback)
+            before = ADVICE[model][test_label]
+            st.session_state["pi_condition_comparison"] = (
+                source, model, test_label, tuple(branches), fallback, before, result
+            )
+    data = st.session_state.get("pi_condition_comparison")
+    if data and data[:5] == (source, model, test_label, tuple(branches), fallback):
+        before, after = data[5], data[6]
+        left, right = st.columns(2)
+        with left:
+            with st.container(border=True):
+                st.markdown("**変更前**")
+                st.write(before)
+        with right:
+            with st.container(border=True):
+                st.markdown("**変更後**")
+                st.write(after)
+        st.caption("学習用の模擬実行です。変更内容は実際のAI診断や他の利用者には反映されません。")
     _back()
 
 
