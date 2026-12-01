@@ -37,11 +37,11 @@ def _apply_styles():
 .pi-stepno {display:inline-grid;place-items:center;background:#e9f3ec;color:__GREEN__;border-radius:9px;width:33px;height:33px;flex-shrink:0;}
 .pi-preview {background:#f4f8f4;border:1px solid #e2ece3;border-radius:12px;padding:14px 17px;color:#31483a;}
 .pi-small-note {font-size:.86rem;color:#708075;}
-.pi-main-title {font-size:2rem;font-weight:800;color:#073c30;margin:1.5rem 0 1rem;}
+.pi-main-title {font-size:1.65rem;font-weight:800;color:#073c30;margin:.35rem 0 1.15rem;line-height:1.4;}
 .pi-desc {font-size:1rem;color:#25352f;margin-bottom:1rem;}
-.pi-card-title {display:flex;align-items:center;gap:.65rem;font-size:1.16rem;font-weight:780;color:#103b30;min-height:3.6rem;}
-.pi-circle {display:inline-grid;place-items:center;background:#e2f0e1;border-radius:100%;width:2.8rem;height:2.8rem;flex-shrink:0;font-size:1.35rem;}
-.pi-card-desc {min-height:3.9rem;font-size:.96rem;color:#293a31;margin:.8rem 0 1rem;}
+.pi-card-title {display:flex;align-items:center;gap:.55rem;font-size:1.04rem;font-weight:780;color:#103b30;min-height:2.55rem;line-height:1.45;}
+.pi-circle {display:inline-grid;place-items:center;background:#e2f0e1;border-radius:100%;width:2.25rem;height:2.25rem;flex-shrink:0;font-size:1.12rem;}
+.pi-card-desc {min-height:2.6rem;font-size:.9rem;color:#293a31;margin:.35rem 0 .55rem;line-height:1.55;}
 </style>
 """.replace("__GREEN__", GREEN)
     st.markdown(css, unsafe_allow_html=True)
@@ -54,8 +54,6 @@ def _nav(page):
 
 def _choose():
     st.markdown('<div class="pi-main-title">プログラムを改善しよう</div>', unsafe_allow_html=True)
-    st.markdown('<p class="pi-desc">AIの診断結果に対するアドバイスを、より分かりやすく、役に立つものにしてみましょう。</p>', unsafe_allow_html=True)
-    st.write("")
     left, right = st.columns(2, gap="medium")
     with left:
         with st.container(border=True):
