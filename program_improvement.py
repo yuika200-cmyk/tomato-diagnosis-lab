@@ -9,7 +9,6 @@ import ast
 import streamlit as st
 
 GREEN = "#3D8162"
-VERSION = "2026-12-02-style-v7"  # 公開画面で反映確認するための識別子
 
 # 現行 app.py の ADVICE_RULES にある分類名・文面を基にした教材用初期値。
 # AIモデルの実際の分類名を変える場合は、この辞書も合わせて更新する。
@@ -176,9 +175,9 @@ def _choose():
                 st.rerun()
     with right:
         with st.container(border=True):
-            st.markdown('<div class="pi-card-title"><span class="pi-circle">②</span>条件分岐を改善する</div>', unsafe_allow_html=True)
-            st.markdown('<div class="pi-card-desc">植物の状態に応じて、表示するアドバイスを変えます。</div>', unsafe_allow_html=True)
-            if st.button("② 条件分岐を改善する  ›", type="primary", use_container_width=True, key="pi_open_condition"):
+            st.markdown('<div class="pi-card-title"><span class="pi-circle">②</span>アドバイスの仕組みを改善する</div>', unsafe_allow_html=True)
+            st.markdown('<div class="pi-card-desc">栽培状況に合わせて、異なるアドバイスを表示できるようにします。</div>', unsafe_allow_html=True)
+            if st.button("② 仕組みを改善する  ›", type="primary", use_container_width=True, key="pi_open_condition"):
                 _nav("conditions")
                 st.rerun()
 
@@ -335,7 +334,7 @@ def _validate_and_run_code(code, variable, test_value):
 
 def _show_conditions():
     """② 条件分岐は、初期コード入りの単一エディタで自由に編集する。"""
-    st.markdown('<div class="pi-title">条件分岐を改善する</div>', unsafe_allow_html=True)
+    st.markdown('<div class="pi-title">アドバイスの仕組みを改善する</div>', unsafe_allow_html=True)
     st.markdown('<div class="pi-step"><span class="pi-circle">1</span>改善するモデルを選ぼう</div>', unsafe_allow_html=True)
     source = st.radio("使用するモデル", ["標準モデル", "改善したモデル"],
                       horizontal=True, key="pi_condition_source")
@@ -402,8 +401,6 @@ def _show_conditions():
 def show():
     """app.py から program_improvement.show() を呼び出す入口。"""
     _styles()
-    # 表示されれば、GitHubにアップロードした新版が読み込まれています。
-    st.markdown(f'<div style="text-align:right;font-size:.7rem;color:#91a39a;">画面版 {VERSION}</div>', unsafe_allow_html=True)
     with st.container(key="pi_root"):
         page = st.session_state.get("pi_page", "choose")
         if page == "advice":
