@@ -9,7 +9,7 @@ import ast
 import streamlit as st
 
 GREEN = "#3D8162"
-VERSION = "2026-12-02-single-editor-v5"  # 公開画面で反映確認するための識別子
+VERSION = "2026-12-02-editor-v6"  # 公開画面で反映確認するための識別子
 
 # 現行 app.py の ADVICE_RULES にある分類名・文面を基にした教材用初期値。
 # AIモデルの実際の分類名を変える場合は、この辞書も合わせて更新する。
@@ -77,6 +77,29 @@ def _styles():
 .st-key-pi_condition_code_editor {background:#f6f8f7;border:1px solid #e0e9e1;border-radius:12px;padding:1rem .9rem}
 .st-key-pi_condition_code_editor [data-testid="stTextInput"] input {font-family:Consolas,monospace;font-size:.9rem;border:1px solid #99bea8;border-radius:6px}
 .st-key-pi_condition_code_editor [data-testid="stVerticalBlock"] {gap:.3rem}
+/* ② コード編集欄を読みやすくする。通常の textarea は構文色分け非対応。 */
+div[class*="st-key-pi_free_code_"] textarea {
+    font-family: Consolas, 'Noto Sans Mono CJK JP', 'Courier New', monospace !important;
+    font-size: 17px !important;
+    line-height: 1.8 !important;
+    letter-spacing: 0.01em;
+    color: #20382c !important;
+    background: #fbfdfa !important;
+    border: 1.5px solid #a8c9b4 !important;
+    tab-size: 4;
+}
+div[class*="st-key-pi_free_code_"] textarea:focus {
+    border-color: #3D8162 !important;
+    box-shadow: 0 0 0 1px #3D8162 !important;
+}
+.st-key-pi_color_preview pre, .st-key-pi_color_preview code {
+    font-size: 16px !important;
+    line-height: 1.75 !important;
+}
+.st-key-pi_color_preview [data-testid="stCodeBlock"] {
+    border: 1px solid #dce8df;
+    border-radius: 10px;
+}
 </style>""")
     st.markdown(css, unsafe_allow_html=True)
 
@@ -279,16 +302,25 @@ def _show_conditions():
     editor_key = f"pi_free_code_{source}_{model}"
     if editor_key not in st.session_state:
         st.session_state[editor_key] = _condition_template(model)
-    st.markdown("**②の編集方式：コード全体を1つの枠で自由に編集**")
-    st.markdown('<div class="pi-code-head">Python ｜ 条件分岐（編集用）</div>', unsafe_allow_html=True)
-    st.text_area("Pythonコード", key=editor_key, height=480, label_visibility="collapsed",
-                 help="コード全体を書き換えられます。安全のため、模擬実行できる命令は if/elif/else、adviceへの文字列代入、print(advice) のみです。")
+    title_col, reset_col = st.columns([3.5, 1.65], vertical_alignment="center")
+    with title_col:
+        st.markdown("**Python ｜ 条件分岐（自由編集）**")
+    with reset_col:
+        if st.button("↺ 元のテンプレートに戻す", use_container_width=True,
+                     key=f"pi_reset_condition_{source}_{model}"):
+            st.session_state[editor_key] = _condition_template(model)
+            st.session_state.pop("pi_condition_comparison", None)
+            st.rerun()
+    st.text_area(
+        "Pythonコード", key=editor_key, height=470, label_visibility="collapsed",
+        help="この枠の内容はすべて編集できます。元に戻すと、現在の編集内容は失われます。",
+    )
     code = st.session_state[editor_key]
-    st.caption("模擬実行は if / elif / else、== / !=、advice = 文字列、print(advice) に対応します。実際のAI診断プログラムは書き換えません。")
-    if st.button("↺ 最初のプログラムに戻す", key=f"pi_reset_condition_{source}_{model}"):
-        st.session_state[editor_key] = _condition_template(model)
-        st.session_state.pop("pi_condition_comparison", None)
-        st.rerun()
+    with st.container(key="pi_color_preview"):
+        st.markdown("**色分けして確認する**")
+        st.caption("編集内容をPythonの色分けで表示します。編集は上の枠で行ってください。")
+        st.code(code, language="python", line_numbers=True)
+    st.caption("学習用の模擬実行です。対応する構文は if / elif / else、== / !=、advice への文字列代入、print(advice) です。")
 
     st.markdown('<div class="pi-step"><span class="pi-circle">3</span>実行して比較しよう</div>', unsafe_allow_html=True)
     test_label = st.selectbox("試す診断結果", labels, key=f"pi_cond_test_{source}_{model}")
