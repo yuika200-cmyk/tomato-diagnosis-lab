@@ -8,6 +8,7 @@ import html
 import streamlit as st
 
 GREEN = "#3D8162"
+VERSION = "2026-12-02-code-editor-v2"  # 公開画面で反映確認するための識別子
 
 # 現行 app.py の ADVICE_RULES にある分類名・文面を基にした教材用初期値。
 # AIモデルの実際の分類名を変える場合は、この辞書も合わせて更新する。
@@ -120,6 +121,7 @@ def _format_code(variable, labels, texts):
 
 def _show_advice():
     st.markdown('<div class="pi-title">アドバイスの内容を改善する</div>', unsafe_allow_html=True)
+    st.caption("プログラム編集版｜標準モデル・改善モデル／全体・葉・実")
     st.markdown('<div class="pi-step"><span class="pi-circle">1</span>改善するモデルを選ぼう</div>', unsafe_allow_html=True)
     source = st.radio("使用するモデル", ["標準モデル", "改善したモデル"], horizontal=True, key="pi_advice_source")
     model = st.radio("モデルの種類", ["全体", "葉", "実"], horizontal=True, key="pi_advice_category")
@@ -215,6 +217,8 @@ def _show_conditions():
 def show():
     """app.py から program_improvement.show() を呼び出す入口。"""
     _styles()
+    # 表示されれば、GitHubにアップロードした新版が読み込まれています。
+    st.markdown(f'<div style="text-align:right;font-size:.7rem;color:#91a39a;">画面版 {VERSION}</div>', unsafe_allow_html=True)
     page = st.session_state.get("pi_page", "choose")
     if page == "advice":
         _show_advice()
