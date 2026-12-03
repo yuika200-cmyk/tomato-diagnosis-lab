@@ -1,487 +1,875 @@
-"""Compare original Teachable Machine classifiers and registered TFJS models.
+"""AI生育診断アプリ：生徒用プログラム改善画面。
 
-Registered models execute in a sandboxed iframe; original local models execute
-in Python. Comparison does not write diagnosis history.
+app.py から program_improvement.show() で呼び出します。
+学習用の模擬実行と利用者別の改善プログラム保存に対応します。
 """
-from __future__ import annotations
 
-import base64
-import io
+import html
+import uuid
+from datetime import datetime, timezone, timedelta
+import ast
 import json
-from pathlib import Path
-from html import escape
-
+import re
+from urllib.parse import urlsplit
+from urllib.request import urlopen
 import streamlit as st
-import streamlit.components.v1 as components
-from PIL import Image, ImageOps
 
-import history_cloud
-from model_registry import validate_model_url
+try:
+    from streamlit_ace import st_ace
+except ImportError:
+    st_ace = None
 
-MODEL_KEYS = {"株全体": "whole", "葉": "leaf", "実": "fruit"}
-MAX_IMAGE_BYTES = 10 * 1024 * 1024
+GREEN = "#3D8162"
+
+# 現行 app.py の ADVICE_RULES にある分類名・文面を基にした教材用初期値。
+# AIモデルの実際の分類名を変える場合は、この辞書も合わせて更新する。
+ADVICE = {
+    "全体": {
+        "良好": "今の育て方を続けながら、株の成長を観察しましょう。",
+        "葉が重なっている": "葉全体に日光が当たるように、茎の位置や葉の重なりを確認しましょう。",
+        "誘引必要": "株を安定させるために、茎を強く締め付けないように注意しながら、支柱に固定しましょう。",
+    },
+    "葉": {
+        "良好": "葉の色や数の変化を観察しながら、今の育て方を続けましょう。",
+        "白い斑点が見られる": "葉の表と裏を確認し、白い斑点が広がっていないか観察しましょう。",
+        "葉が黄色い": "土の湿り具合や肥料の記録を確認し、葉が黄色くなった原因を考えましょう。",
+        "葉が淡い黄緑色": "土が湿りすぎていないか確認し、水やりの回数を見直しましょう。",
+        "しおれている": "土の乾き具合を確認し、乾燥していたら水をあげましょう。",
+        "葉が濃い緑色": "肥料を与えすぎていないか、これまでの記録を確認しましょう。",
+        "虫食い": "葉の裏や茎を観察し、虫がいないか確認しましょう。",
+        "順調": "この調子で育てながら、葉の成長を観察しましょう。",
+        "正常": "この調子で育てながら、葉の成長を観察しましょう。",
+        "好調": "この調子で育てながら、葉の成長を観察しましょう。",
+        "要注意": "葉の色や形、土の状態を確認し、気になる変化を探しましょう。",
+    },
+    "実": {
+        "成長途中": "実の大きさや色の変化を観察しましょう。",
+        "成熟中": "実の色の変化を観察しましょう。",
+        "収穫間近": "実の色を確認し、収穫に適した状態か観察しましょう。",
+    },
+}
+
+# ②は以前の画面を保持する。
+EXAMPLES = {
+    "葉が重なっている": {"group": "全体", "advice": "葉に日光が当たるようにしましょう。"},
+    "誘引必要": {"group": "全体", "advice": "株が倒れ気味なため、誘引をしましょう。"},
+    "葉が黄色い": {"group": "葉", "advice": "葉の色や水やりの状況を確認しましょう。"},
+    "白い斑点が見られる": {"group": "葉", "advice": "葉の表面や裏側の状態を確認しましょう。"},
+    "収穫間近": {"group": "実", "advice": "実の色を確認し、収穫の時期を判断しましょう。"},
+}
+OPTIONS = {
+    "水やりの回数": ["毎日2回以上", "週1回以下"],
+    "土の表面": ["乾いている", "湿っている"],
+    "日当たり": ["1日3時間以下", "1日8時間程度"],
+    "追加条件なし": ["常に"],
+}
 
 
-def _navigate(page):
-    st.session_state.page = page
-    st.session_state.force_scroll_top = True
-    st.rerun()
+# 保存済み改善プログラムの管理。Supabase の RLS がユーザーごとの権限を保証します。
+SAVED_TABLE = "program_improvements"
 
 
-def _get_models():
-    """Get own/private and explicitly public models through user-scoped RLS.
-
-    Database RLS is the authority; never use admin/service-role credentials here.
-    """
+def _db_user():
     try:
+        import history_cloud
+        return history_cloud.client(), history_cloud.user()
+    except Exception:
+        return None, None
+
+
+def _my_programs(category=None):
+    db, user = _db_user()
+    if user is None or db is None:
+        return [], "保存・読込にはログインが必要です。"
+    try:
+        q = (db.table(SAVED_TABLE)
+             .select("id,name,model_identity,model_source,category,model_registration_id,mode,code,advice_map,labels,created_at,updated_at")
+             .eq("user_id", str(user.id)))
+        if category is not None:
+            q = q.eq("category", category)
+        return q.order("updated_at", desc=True).limit(100).execute().data or [], None
+    except Exception:
+        return [], "改善プログラムを読み込めません。データベースの設定と接続を確認してください。"
+
+
+def _save_program(record, existing_id=None):
+    db, user = _db_user()
+    if user is None or db is None:
+        raise ValueError("保存するにはログインが必要です。")
+    payload = dict(record)
+    payload["user_id"] = str(user.id)
+    payload["updated_at"] = datetime.now(timezone.utc).isoformat()
+    try:
+        if existing_id:
+            result = (db.table(SAVED_TABLE).update(payload).eq("id", str(existing_id))
+                      .eq("user_id", str(user.id)).execute())
+            rows = result.data or []
+            if not rows:
+                raise ValueError("更新できませんでした。自分の保存データか確認してください。")
+        else:
+            rows = (db.table(SAVED_TABLE).insert(payload).execute()).data or []
+            if not rows:
+                raise ValueError("保存できませんでした。")
+        return rows[0]
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError("保存に失敗しました。SQL設定とログイン状態を確認してください。") from exc
+
+
+def _persist_section(mode, identity, category, labels, code, before_map, after_map):
+    """ログイン中の本人専用に保存する。再編集時は選択中の保存版を更新。"""
+    if not labels:
+        return
+    db, user = _db_user()
+    if user is None or db is None:
+        st.info("改善版を保存するにはログインしてください。")
+        return
+    loaded_id = st.session_state.get(f"pi_load_{identity}_{mode}", "")
+    saved, error = _my_programs(category)
+    if error:
+        st.warning(error)
+        return
+    selected = next((r for r in saved if str(r.get("id")) == str(loaded_id)
+                     and r.get("model_identity") == identity and r.get("mode") == mode), None)
+    st.markdown("**改善したプログラムを保存する**")
+    default_name = (str(selected.get("name") or "") if selected else
+                    f"{category}・{'内容' if mode == 'advice' else '仕組み'}の改善版")
+    name_key = f"pi_save_name_{mode}_{identity}_{loaded_id or 'new'}"
+    name = st.text_input("プログラム名", value=default_name, max_chars=80, key=name_key)
+    if st.button("💾 プログラムを保存する", type="primary", use_container_width=True,
+                 key=f"pi_save_btn_{mode}_{identity}_{loaded_id or 'new'}"):
+        if not name.strip():
+            st.error("プログラム名を入力してください。")
+            return
+        model_registration_id = identity.split(":", 1)[1] if identity.startswith("registered:") else None
+        record = {
+            "name": name.strip(), "model_identity": identity,
+            "model_source": "registered" if model_registration_id else "standard",
+            "model_registration_id": model_registration_id,
+            "category": category, "mode": mode,
+            "code": code, "advice_map": after_map,
+            "labels": list(labels),
+        }
+        try:
+            saved_row = _save_program(record, str(selected["id"]) if selected else None)
+        except ValueError as exc:
+            st.error(str(exc))
+        else:
+            st.session_state["pi_recent_saved"] = saved_row.get("id")
+            st.success("保存しました！『保存したプログラムを見る』から確認・再編集できます。")
+
+
+def _load_draft(identity, mode):
+    rows, _ = _my_programs()
+    return [r for r in rows if r.get("model_identity") == identity and r.get("mode") == mode]
+
+
+def _load_selector(identity, mode):
+    rows = _load_draft(identity, mode)
+    if not rows:
+        return None
+    by_id = {str(r["id"]): r for r in rows}
+    choice = st.selectbox("保存した改善版を再編集", [""] + list(by_id),
+        format_func=lambda key: "新規に編集する" if not key else str(by_id[key].get("name") or "名称未設定"),
+        key=f"pi_load_{identity}_{mode}")
+    return by_id.get(choice)
+
+
+def get_saved_programs_for_diagnosis(category=None):
+    """app.py が使う公開API：ログイン中ユーザーの保存版のみ返す。"""
+    return _my_programs(category)[0]
+
+
+def advice_from_saved_program(row, diagnosis_label):
+    """保存された設定からアドバイスを決定。任意のPythonコードは実行しない。"""
+    label = str(diagnosis_label or "")
+    if row.get("mode") == "advice":
+        mapping = row.get("advice_map") or {}
+        if not isinstance(mapping, dict):
+            raise ValueError("保存内容が不正です。")
+        return str(mapping.get(label, "診断結果に対応するアドバイスが未設定です。"))
+    cat = row.get("category")
+    variable = {"全体": "whole_result", "葉": "leaf_result", "実": "fruit_result"}.get(cat)
+    if not variable:
+        raise ValueError("モデルの種類が不正です。")
+    return _validate_and_run_code(str(row.get("code") or ""), variable, label)
+
+
+def _styles():
+    """本体の診断・記録画面に合わせた、ページ内だけのデザイン。"""
+    # CSSはf-stringにしない。PythonがCSSの波かっこを解釈しないようにする。
+    css = """
+<style>
+/* 同じアプリの他画面に影響しないよう本画面だけに限定 */
+.st-key-pi_root {
+    --pi-green: #3D8162;
+    --pi-dark: #28463A;
+    --pi-border: #DCE9E0;
+    --pi-pale: #F5F9F6;
+    color: #293E33;
+}
+.st-key-pi_root .pi-title {
+    font-size: 1.50rem; font-weight: 750; color: #28463A;
+    margin: .15rem 0 .65rem; line-height: 1.45;
+}
+.st-key-pi_root .pi-step {
+    font-size: 1.02rem; font-weight: 700; color: #28463A;
+    margin: .5rem 0 .3rem; line-height: 1.5;
+}
+.st-key-pi_root .pi-circle {
+    display: inline-grid; place-items: center; width: 1.9rem; height: 1.9rem;
+    background: #E9F3EC; color: #3D8162; border-radius: 10px;
+    margin-right: .55rem; font-weight: 750;
+}
+.st-key-pi_root .pi-card-title {
+    font-size: 1rem; font-weight: 750; color: #28463A;
+    margin: 0 0 .5rem; line-height: 1.5;
+}
+.st-key-pi_root .pi-card-desc {
+    font-size: .92rem; color: #586A60; min-height: 2.6rem;
+    line-height: 1.6;
+}
+.st-key-pi_root .pi-code-head {font-size: .87rem; color: #63766B; margin-bottom: .3rem;}
+.st-key-pi_root .pi-code-line {
+    font-family: Consolas, 'Noto Sans Mono', monospace;
+    font-size: .96rem; line-height: 1.65; white-space: pre-wrap; color: #293E33;
+}
+.st-key-pi_root .pi-note {font-size: .85rem; color: #68796F;}
+/* タブ、選択欄、ボタンのアクセント */
+.st-key-pi_root button[kind="primary"] {
+    background: #3D8162 !important; border-color: #3D8162 !important;
+    color: #fff !important; font-weight: 700;
+}
+.st-key-pi_root button[kind="primary"]:hover {
+    background: #326B51 !important; border-color: #326B51 !important;
+}
+.st-key-pi_root button:not([kind="primary"]) {border-radius: 9px;}
+.st-key-pi_root [data-testid="stRadio"] label,
+.st-key-pi_root [data-testid="stSelectbox"] label,
+.st-key-pi_root [data-testid="stTextInput"] label {
+    color: #354C3F;
+}
+.st-key-pi_root [data-testid="stVerticalBlockBorderWrapper"] {
+    border-color: #DCE9E0;
+    border-radius: 13px;
+}
+/* 保存プログラム一覧：共通の緑とシンプルなカード */
+.st-key-pi_root .pi-saved-name {
+    color: #28463A; font-size: 1.02rem; font-weight: 750;
+    line-height: 1.5; overflow-wrap: anywhere;
+}
+.st-key-pi_root .pi-saved-meta {
+    color: #63766B; font-size: .83rem; line-height: 1.65;
+    margin-top: .1rem;
+}
+.st-key-pi_root .pi-saved-date {
+    color: #596F62; font-size: .84rem; margin-top: .15rem;
+}
+.st-key-pi_root div[class*="st-key-pi_saved_card_"] {
+    background: #FFFFFF; border: 1px solid #DCE9E0;
+    border-radius: 12px; padding: .8rem 1rem;
+}
+.st-key-pi_root div[class*="st-key-pi_saved_card_"] [data-testid="stVerticalBlock"] {
+    gap: .35rem !important;
+}
+/* ① コードと穴埋め欄 */
+.st-key-pi_code_editor {
+    background: #F5F9F6; border: 1px solid #DCE9E0;
+    border-radius: 12px; padding: .9rem .85rem;
+}
+.st-key-pi_code_editor [data-testid="stTextInput"] input {
+    font-family: Consolas, 'Noto Sans Mono', monospace;
+    font-size: .96rem; min-height: 2.3rem; padding: .32rem .55rem;
+    border: 1px solid #AACBBB; border-radius: 7px;
+    background: #fff; color: #293E33;
+}
+.st-key-pi_code_editor [data-testid="stVerticalBlock"] {gap: .3rem;}
+/* ② 編集欄：周囲の画面と同じ柔らかい緑、読みやすい文字 */
+.st-key-pi_root div[class*="st-key-pi_free_code_"] textarea {
+    font-family: Consolas, 'Noto Sans Mono CJK JP', 'Courier New', monospace !important;
+    font-size: 17px !important; line-height: 1.75 !important;
+    color: #293E33 !important; background: #FBFDFC !important;
+    border: 1.5px solid #AACBBB !important; border-radius: 10px !important;
+    tab-size: 4;
+}
+.st-key-pi_root div[class*="st-key-pi_free_code_"] textarea:focus {
+    border-color: #3D8162 !important;
+    box-shadow: 0 0 0 1px #3D8162 !important;
+}
+/* 色分けしたPythonコードの枠 */
+.st-key-pi_color_preview [data-testid="stCodeBlock"] {
+    border: 1px solid #DCE9E0; border-radius: 10px; overflow: hidden;
+}
+.st-key-pi_color_preview pre, .st-key-pi_color_preview code {
+    font-size: 16px !important; line-height: 1.7 !important;
+}
+/* エディタ周りを他のカードと統一（Ace自体はiframeのため外枠に適用） */
+.st-key-pi_ace_card {
+    background: #FFFFFF !important;
+    border: 1px solid #DFE8E1 !important;
+    border-radius: 12px !important;
+    padding: .72rem .85rem .8rem !important;
+    box-shadow: none !important;
+}
+.st-key-pi_ace_card [data-testid="stVerticalBlock"] {
+    gap: .32rem !important;
+}
+.st-key-pi_ace_card iframe {
+    display: block !important;
+    width: 100% !important;
+    border: 1px solid #E3EBE5 !important;
+    border-radius: 7px !important;
+    background: #FFFFFF !important;
+    box-shadow: none !important;
+}
+.st-key-pi_ace_card button[kind="secondary"] {
+    background: #FFFFFF !important;
+    color: #3D8162 !important;
+    border: 1px solid #C5D7CA !important;
+}
+/* 復元ボタンは控えめな小さい操作にする */
+.st-key-pi_root [class*="st-key-pi_reset_condition_"] button {
+    min-height: 2.1rem !important;
+    padding: .25rem .5rem !important;
+    font-size: .78rem !important;
+    font-weight: 600 !important;
+    white-space: nowrap !important;
+    box-shadow: none !important;
+}
+/* 戻る操作は各編集画面に一つだけ、既存の戻るボタンと同じ淡い色 */
+.st-key-pi_back button {
+    background: transparent !important;
+    color: #60766B !important;
+    border: 1px solid #DCE9E0 !important;
+    font-size: .9rem !important;
+    font-weight: 500 !important;
+    box-shadow: none !important;
+}
+/* ② Ace編集画面：余白・フォント・枠色を他ページと統一 */
+.st-key-pi_root .ace_editor {
+    border: 1px solid #B9D4C3 !important;
+    border-radius: 12px !important;
+    font-family: Consolas, 'Noto Sans Mono CJK JP', 'Yu Gothic', monospace !important;
+    line-height: 1.65 !important;
+}
+.st-key-pi_root .ace_gutter {
+    background: #F0F6F1 !important;
+    color: #66786C !important;
+}
+.st-key-pi_root .ace_gutter-active-line {background: #E4F1E7 !important;}
+.st-key-pi_root .ace_marker-layer .ace_active-line {background: #F3F9F4 !important;}
+.st-key-pi_root .ace_string {color: #28764B !important;}
+.st-key-pi_root .ace_keyword {color: #9751A1 !important;}
+.st-key-pi_root .ace_support.ace_function {color: #356DB0 !important;}
+.st-key-pi_root .ace_cursor {color: #3D8162 !important;}
+.st-key-pi_root button[kind="secondary"] {
+    background: #fff !important; color: #2B6B4E !important;
+    border: 1px solid #AFCDB9 !important; font-weight: 650 !important;
+}
+.st-key-pi_root button[kind="secondary"]:hover {
+    background: #F0F8F2 !important; border-color: #3D8162 !important;
+}
+/* テンプレート復元ボタンは主操作より目立ちすぎない白背景 */
+.st-key-pi_root button[kind="secondary"] {
+    border-color: #C7D9CC; color: #3D8162;
+}
+</style>
+"""
+    st.markdown(css, unsafe_allow_html=True)
+
+
+def _nav(page):
+    st.session_state["pi_page"] = page
+
+
+def _return_to_choice():
+    """編集・保存一覧の末尾に一度だけ表示する戻る操作。"""
+    st.write("")
+    with st.container(key="pi_back"):
+        if st.button("← 改善方法を選ぶ画面に戻る", key="pi_return_to_choice",
+                     type="secondary", use_container_width=True):
+            st.session_state["pi_page"] = "choose"
+            st.session_state.pop("pi_comparison", None)
+            st.session_state.pop("pi_condition_comparison", None)
+            st.rerun()
+
+
+def _choose():
+    st.markdown('<div class="pi-title">プログラムを改善しよう</div>', unsafe_allow_html=True)
+    left, right = st.columns(2, gap="medium")
+    with left:
+        with st.container(border=True):
+            st.markdown('<div class="pi-card-title"><span class="pi-circle">①</span>アドバイスの内容を改善する</div>', unsafe_allow_html=True)
+            st.markdown('<div class="pi-card-desc">アドバイスの文章を、より具体的で分かりやすくします。</div>', unsafe_allow_html=True)
+            if st.button("① 内容を改善する  ›", type="primary", use_container_width=True, key="pi_open_advice"):
+                _nav("advice")
+                st.rerun()
+    with right:
+        with st.container(border=True):
+            st.markdown('<div class="pi-card-title"><span class="pi-circle">②</span>アドバイスの仕組みを改善する</div>', unsafe_allow_html=True)
+            st.markdown('<div class="pi-card-desc">栽培状況に合わせて、異なるアドバイスを表示できるようにします。</div>', unsafe_allow_html=True)
+            if st.button("② 仕組みを改善する  ›", type="primary", use_container_width=True, key="pi_open_condition"):
+                _nav("conditions")
+                st.rerun()
+
+
+    st.write("")
+    if st.button("📁 保存したプログラムを見る", key="pi_open_saved",
+                 type="secondary", use_container_width=True):
+        _nav("saved")
+        st.rerun()
+
+
+def _format_saved_datetime(value):
+    """Supabase の ISO 日時を日本時間で表示する。"""
+    if not value:
+        return "日時不明"
+    try:
+        dt = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone(timedelta(hours=9))).strftime("%Y/%m/%d %H:%M")
+    except (ValueError, TypeError, OverflowError):
+        return "日時不明"
+
+
+def _show_saved():
+    """保存日時の新しい順のカード一覧。内容確認と再編集へ進める。"""
+    st.markdown('<div class="pi-title">保存したプログラム</div>', unsafe_allow_html=True)
+    st.caption("保存したプログラムの内容を確認したり、再編集したりできます。")
+    rows, error = _my_programs()
+    if error:
+        st.warning(error)
+        return
+    rows = [r for r in rows if r.get("id")]
+    if not rows:
+        st.info("保存したプログラムはまだありません。①または②でプログラムを改善し、保存してください。")
+        return
+
+    def sort_date(row):
+        # 保存日時を優先。古い/不正な値が混ざっても表示できるようにする。
+        return str(row.get("created_at") or "")
+
+    rows.sort(key=sort_date, reverse=True)
+    st.caption(f"保存済み：{len(rows)}件　｜　保存日時が新しい順")
+    visible_id = st.session_state.get("pi_saved_expanded_id")
+    valid_ids = {str(r["id"]) for r in rows}
+    if visible_id not in valid_ids:
+        visible_id = None
+
+    for index, row in enumerate(rows):
+        row_id = str(row["id"])
+        name = html.escape(str(row.get("name") or "名称未設定"))
+        kind = "改善モデル" if row.get("model_source") == "registered" else "標準モデル"
+        category = html.escape(str(row.get("category") or "種類未設定"))
+        mode = "① アドバイスの内容" if row.get("mode") == "advice" else "② アドバイスの仕組み"
+        saved_at = _format_saved_datetime(row.get("created_at"))
+        updated_at = _format_saved_datetime(row.get("updated_at"))
+        with st.container(border=True, key=f"pi_saved_card_{index}"):
+            st.markdown(f'<div class="pi-saved-name">📄 {name}</div>', unsafe_allow_html=True)
+            st.markdown(
+                f'<div class="pi-saved-meta">{html.escape(kind)}・{category}モデル　｜　{mode}</div>'
+                f'<div class="pi-saved-date">📅 保存日時：{saved_at}</div>',
+                unsafe_allow_html=True,
+            )
+            if updated_at != saved_at and updated_at != "日時不明":
+                st.caption(f"最終更新：{updated_at}")
+            btn_label = "内容を閉じる" if visible_id == row_id else "内容を見る"
+            if st.button(btn_label, key=f"pi_saved_detail_{row_id}",
+                         use_container_width=False, type="secondary"):
+                st.session_state["pi_saved_expanded_id"] = None if visible_id == row_id else row_id
+                st.rerun()
+            if visible_id != row_id:
+                continue
+            st.markdown("**保存したPythonプログラム**")
+            st.code(str(row.get("code") or "（保存したコードがありません）"), language="python")
+            with st.expander("保存したアドバイスを見る"):
+                mapping = row.get("advice_map") or {}
+                if isinstance(mapping, dict) and mapping:
+                    for label, advice in mapping.items():
+                        st.markdown(f"**{html.escape(str(label))}**")
+                        st.write(str(advice))
+                else:
+                    st.info("アドバイスの情報はありません。")
+
+            if st.button("✏️ このプログラムを再編集する", type="primary",
+                         use_container_width=True, key=f"pi_edit_saved_{row_id}"):
+                edit_mode = str(row.get("mode"))
+                edit_category = str(row.get("category"))
+                identity = str(row.get("model_identity"))
+                if edit_mode not in ("advice", "conditions") or edit_category not in ("全体", "葉", "実"):
+                    st.error("保存情報が不正なため再編集できません。")
+                    return
+                if not (identity == f"standard:{edit_category}" or identity.startswith("registered:")):
+                    st.error("モデルの登録情報が一致しません。")
+                    return
+                is_registered = identity.startswith("registered:")
+                prefix = "pi_advice" if edit_mode == "advice" else "pi_condition"
+                st.session_state[f"{prefix}_source"] = "改善したモデル" if is_registered else "標準モデル"
+                st.session_state[f"{prefix}_category"] = edit_category
+                if is_registered:
+                    selected_model_id = identity.split(":", 1)[1]
+                    st.session_state["pi_registered_model_id" if edit_mode == "advice" else "pi_cond_registered_id"] = selected_model_id
+                st.session_state[f"pi_load_{identity}_{edit_mode}"] = row_id
+                _nav(edit_mode)
+                st.rerun()
+
+
+def _line(code):
+    st.markdown('<div class="pi-code-line">' + html.escape(code) + '</div>', unsafe_allow_html=True)
+
+
+def _format_code(variable, labels, texts):
+    lines = []
+    for i, label in enumerate(labels):
+        prefix = "if" if i == 0 else "elif"
+        lines.append(f'{prefix} {variable} == {label!r}:')
+        lines.append(f'    advice = {texts[label]!r}')
+    lines += ['else:', '    advice = "診断結果に対応するアドバイスが未設定です。"', 'print(advice)']
+    return "\n".join(lines)
+
+
+# 登録モデルとその分類名は実データから取得する（推測しない）。
+_MODEL_ID = re.compile(r"/models/([A-Za-z0-9_-]+)/?")
+
+
+def _registered_models(category):
+    """現在のログイン利用者の登録モデルのみ取得。DBのRLSにも従う。"""
+    try:
+        import history_cloud
         db = history_cloud.client()
         user = history_cloud.user()
         if db is None:
-            return [], "データベースに接続できません。"
-        cols = "id,name,model_type,model_url,user_id,is_public,created_at"
-        if user is not None:
-            # This query retrieves only the current user's private models and
-            # explicitly public models, provided Supabase RLS allows them.
-            rows = (db.table("model_registrations").select(cols)
-                    .or_(f"user_id.eq.{user.id},is_public.eq.true")
-                    .order("created_at", desc=True).execute().data or [])
-        else:
-            rows = (db.table("model_registrations").select(cols)
-                    .eq("is_public", True)
-                    .order("created_at", desc=True).execute().data or [])
+            return [], "モデル登録のデータベースに接続できません。"
+        if user is None:
+            return [], "改善したモデルを選ぶにはログインしてください。"
+        db_category = "株全体" if category == "全体" else category
+        rows = (db.table("model_registrations")
+                .select("id,name,model_type,model_url,created_at")
+                .eq("user_id", str(user.id))
+                .eq("model_type", db_category)
+                .order("created_at", desc=True).execute().data or [])
+        return rows, None
     except Exception:
-        return [], "一覧の読み込みに失敗しました。"
-
-    valid = []
-    for row in rows:
-        if row.get("model_type") not in MODEL_KEYS:
-            continue
-        try:
-            row["model_url"] = validate_model_url(row.get("model_url", ""))
-        except (ValueError, TypeError):
-            continue
-        if user is None and not row.get("is_public"):
-            continue
-        if user is not None and str(row.get("user_id")) != str(user.id) and not row.get("is_public"):
-            continue
-        valid.append(row)
-    return valid, None
+        return [], "登録済みモデルを取得できませんでした。接続状態を確認してください。"
 
 
-def _prepare_image(uploaded):
-    if uploaded.size > MAX_IMAGE_BYTES:
-        raise ValueError("画像は10MB以下にしてください。")
-    with Image.open(io.BytesIO(uploaded.getvalue())) as image:
-        image.load()
-        image = ImageOps.exif_transpose(image).convert("RGB")
-        if image.width * image.height > 25_000_000:
-            raise ValueError("画像が大きすぎます。")
-        image.thumbnail((1400, 1400), Image.Resampling.LANCZOS)
-        out = io.BytesIO()
-        image.save(out, format="JPEG", quality=85)
-        return out.getvalue()
-
-
-def _registered_results_iframe(model_url, image_bytes, display_name='改善モデル'):
-    """Runs only the improved TFJS model in the browser with safe text output."""
-    model_js = json.dumps(validate_model_url(model_url))
-    display_name_js = json.dumps(str(display_name), ensure_ascii=False)
-    photo_js = json.dumps("data:image/jpeg;base64," + base64.b64encode(image_bytes).decode("ascii"))
-    html = r'''<!doctype html><html lang="ja"><head><meta charset="utf-8"/>
-<style>
-*{box-sizing:border-box}html,body{width:100%;height:100%;overflow:hidden}
-body{font-family:system-ui,-apple-system,sans-serif;color:#173b2b;margin:0;background:#fff}
-.panel{border:1px solid #d9e6dd;border-radius:12px;padding:17px;height:100%;overflow-y:auto;overflow-x:hidden;background:#fff}
-.head{font-size:14px;font-weight:800;color:#657d6c;margin-bottom:12px}
-.label{font-size:12px;color:#60756a;margin:10px 0 4px}
-#status{font-size:25px;font-weight:800;line-height:1.45;overflow-wrap:anywhere;margin:4px 0 12px}
-.score{font-size:13px;color:#6b7d72;margin-bottom:12px}.all-scores{border-top:1px solid #e4eee6;padding-top:10px;margin-top:12px}.all-scores-title{font-size:12px;font-weight:700;color:#506c5a;margin:0 0 10px}
-.line{display:flex;align-items:baseline;justify-content:space-between;gap:10px;font-size:12px;margin:12px 0 5px;min-width:0}
-.line span{min-width:0;overflow-wrap:anywhere}
-.line strong{white-space:nowrap;flex:none;font-variant-numeric:tabular-nums}
-.bar{height:8px;background:#e8f1ea;border-radius:8px;overflow:hidden}
-.fill{background:#4b9b68;height:100%;border-radius:8px}
-.note{font-size:11px;color:#75847a;line-height:1.5;margin-top:14px}
-</style>
-<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.3.1/dist/tf.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8/dist/teachablemachine-image.min.js"></script>
-</head><body><div class="panel"><div class="head" id="model-title">改善モデル</div>
-<div class="label">判定結果</div><div id="status">モデルを読み込んでいます…</div>
-<div id="score" class="score"></div><div class="all-scores"><div class="all-scores-title">各分類の予測確率</div><div id="results"></div></div></div>
-<script>
-const url=__URL__, photo=__PHOTO__;
-document.getElementById("model-title").textContent=__TITLE__;
-function node(tag,cls,content){let x=document.createElement(tag);if(cls)x.className=cls;if(content!==undefined)x.textContent=content;return x;}
-(async()=>{let s=document.getElementById('status'), box=document.getElementById('results');
-try{if(!window.tmImage)throw Error('AIの読み込みライブラリを取得できません。');
-let image=new Image();image.src=photo;
-await new Promise((ok,bad)=>{image.onload=ok;image.onerror=()=>bad(Error('画像を読み込めません。'));});
-const model=await tmImage.load(url+'model.json',url+'metadata.json');
-const results=await model.predict(image,false);
-if(!results.length)throw Error('分類結果がありません。');
-results.sort((a,b)=>b.probability-a.probability);
-s.textContent=results[0].className;
-document.getElementById('score').textContent='予測確率 '+(results[0].probability*100).toFixed(1)+'%';
-for(const r of results){const pct=Math.max(0,Math.min(100,r.probability*100));
-const line=node('div','line');line.append(node('span','',r.className),node('strong','',pct.toFixed(1)+'%'));
-const bar=node('div','bar'),fill=node('div','fill');fill.style.width=pct+'%';bar.append(fill);box.append(line,bar);}
-}catch(e){s.textContent='判定できませんでした。';box.append(node('p','note','モデルURL・ネットワーク・モデル形式を確認してください。'+String(e.message||e)));}
-})();
-</script></body></html>'''
-    html = html.replace("__URL__", model_js).replace("__PHOTO__", photo_js).replace("__TITLE__", display_name_js)
-    components.html(html, height=420, scrolling=False)
-
-
-def _observed_labels(model_key):
-    """Read real labels of the local baseline classifier, without inventing categories."""
-    names = []
-    path = Path(__file__).resolve().parent / "models" / model_key / "labels.txt"
+@st.cache_data(ttl=600, show_spinner=False)
+def _registered_labels(model_url):
+    """TMのmetadata.jsonに定義された実際の分類名を読み取る。"""
+    parsed = urlsplit(str(model_url or "").strip())
+    if (parsed.scheme != "https" or parsed.hostname != "teachablemachine.withgoogle.com"
+            or parsed.username or parsed.password or parsed.port or parsed.query or parsed.fragment):
+        raise ValueError("登録されたモデルURLが正しくありません。")
+    match = _MODEL_ID.fullmatch(parsed.path)
+    if not match:
+        raise ValueError("登録されたモデルURLが正しくありません。")
+    metadata_url = f"https://teachablemachine.withgoogle.com/models/{match.group(1)}/metadata.json"
     try:
-        for line in path.read_text(encoding="utf-8-sig").splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            parts = line.split(maxsplit=1)
-            name = parts[1] if len(parts) == 2 and parts[0].isdigit() else line
-            if name not in names:
-                names.append(name)
-    except (OSError, ValueError):
-        pass
-    return names
+        with urlopen(metadata_url, timeout=8) as response:
+            data = response.read(128 * 1024 + 1)
+        if len(data) > 128 * 1024:
+            raise ValueError("分類データが大きすぎます。")
+        metadata = json.loads(data.decode("utf-8"))
+        raw_labels = metadata.get("labels", [])
+        if not isinstance(raw_labels, list):
+            raise ValueError("モデルの分類名を読み取れませんでした。")
+        labels = [str(x).strip() for x in raw_labels if isinstance(x, str) and str(x).strip()]
+        if not labels or len(labels) > 60 or len(set(labels)) != len(labels):
+            raise ValueError("分類名を確認できませんでした。")
+        return labels
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError("Teachable Machineから分類名を取得できませんでした。モデルの公開状態やURLをご確認ください。") from exc
 
 
-def _preview_photo(jpeg):
-    """HTML photo preview avoids project-wide CSS breaking Streamlit st.image."""
-    encoded = base64.b64encode(jpeg).decode("ascii")
-    st.markdown(
-        '<div style="max-width:270px;margin:0 auto">'
-        '<img alt="比較に使うミニトマトの写真" '
-        'style="width:100%;height:auto;max-height:255px;object-fit:contain;'
-        'border-radius:12px;border:1px solid #d7e4db;display:block" '
-        f'src="data:image/jpeg;base64,{encoded}" />'
-        '</div>', unsafe_allow_html=True)
+def _select_advice_model():
+    st.markdown('<div class="pi-step"><span class="pi-circle">1</span>改善するモデルを選ぼう</div>', unsafe_allow_html=True)
+    source = st.radio("使用するモデル", ["標準モデル", "改善したモデル"], horizontal=True,
+                      key="pi_advice_source")
+    category = st.radio("モデルの種類", ["全体", "葉", "実"], horizontal=True,
+                        key="pi_advice_category")
+    if source == "標準モデル":
+        return ("standard:" + category, category, list(ADVICE[category]), ADVICE[category])
 
-def _page_style():
-    """Limit comparison screen styles to this page, without altering normal diagnosis."""
-    st.markdown("""
-    <style>
-    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker) {
-      max-width: 810px !important;
-      padding-top: 0.5rem !important;
-    }
-    .compare-page-marker {display:none}
-    .compare-heading {font-size:clamp(25px,3vw,29px); font-weight:850;
-      line-height:1.4;color:#173b2b;margin:0 0 6px}
-    .compare-subtitle {font-size:14px;color:#687c70;margin-bottom:12px}
-    .compare-step {font-size:16px;font-weight:760;color:#234b35;margin-top:4px;margin-bottom:5px}
-    .compare-muted {font-size:12px;color:#738479;margin-top:4px}
-    /* この画面だけ、各入力の上下の余白を小さくする */
-    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
-      div[data-testid="stVerticalBlock"] {gap:0.72rem !important;}
-    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
-      div[data-testid="stAlert"] {padding:0.5rem 0.75rem !important;}
-    .compare-photo-status {text-align:center;color:#548468;font-size:12px;margin:3px 0 0}
-    .compare-result-title {margin-top:9px !important;}
-    .compare-result-title {font-size:18px;font-weight:800;margin:10px 0 0;color:#234b35}
-    .compare-prediction {font-size:25px;font-weight:850;line-height:1.35;color:#173b2b;margin:10px 0}
-    .compare-prob {font-size:13px;color:#687c70;margin-top:10px}
-    /* 元のモデル・改善モデルの結果カードを同じ大きさにする */
-    .compare-unified-panel {
-      box-sizing:border-box; height:420px; padding:17px;
-      overflow-y:auto; overflow-x:hidden;
-      border:1px solid #d9e6dd; border-radius:12px; background:#fff;
-      font-family:system-ui,-apple-system,sans-serif; color:#173b2b;
-    }
-    .compare-unified-panel .head {font-size:14px;font-weight:800;color:#657d6c;margin-bottom:12px}
-    .compare-unified-panel .label {font-size:12px;color:#60756a;margin:10px 0 4px}
-    .compare-unified-panel .status {font-size:25px;font-weight:800;line-height:1.45;overflow-wrap:anywhere;margin:4px 0 12px}
-    .compare-unified-panel .score {font-size:13px;color:#6b7d72;margin-bottom:12px}
-    .compare-unified-panel .all-scores {border-top:1px solid #e4eee6;padding-top:10px;margin-top:12px}
-    .compare-unified-panel .all-scores-title {font-size:12px;font-weight:700;color:#506c5a;margin:0 0 10px}
-    .compare-unified-panel .line {display:flex;align-items:baseline;justify-content:space-between;gap:10px;font-size:12px;margin:12px 0 5px;min-width:0}
-    .compare-unified-panel .line span {min-width:0;overflow-wrap:anywhere}
-    .compare-unified-panel .line strong {white-space:nowrap;flex:none;font-variant-numeric:tabular-nums}
-    .compare-unified-panel .bar {height:8px;background:#e8f1ea;border-radius:8px;overflow:hidden}
-    .compare-unified-panel .fill {background:#4b9b68;height:100%;border-radius:8px}
-
-    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
-      [data-testid="stFileUploader"] section,
-    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
-      [data-testid="stFileUploaderDropzone"] {
-       min-height:100px !important; padding:9px !important;
-    }
-    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
-      [data-testid="stFileUploaderDropzone"]::before {
-       content:"写真を選択してください" !important;
-       font-size:15px !important;
-    }
-    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
-      [data-testid="stFileUploaderDropzone"]::after {content:"JPG・PNG・HEIC／最大10MB" !important}
-    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
-      div[data-testid="stButton"] button {min-height:39px !important;font-size:14px !important}
-    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
-      .st-key-compare_change_photo button {background:transparent !important;background-image:none !important;
-        border:1px solid #d6e2d9 !important;box-shadow:none !important;color:#60796b !important;}
-    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
-      .st-key-compare_back button,
-    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
-      .st-key-compare_back_empty button {
-        background:transparent !important;background-image:none !important;
-        border:none !important;box-shadow:none !important;
-        color:#7a8680 !important;font-size:13px !important;
-        font-weight:500 !important;min-height:30px !important;
-        padding-left:0 !important;padding-right:0 !important;
-    }
-    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
-      .st-key-compare_back button:hover,
-    div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
-      .st-key-compare_back_empty button:hover {
-        background:transparent !important;color:#57665e !important;border:none !important;
-    }
-    </style>
-    <style>
-    /* 比較診断画面の戻るボタンを共通の灰色文字リンクにする */
-    .st-key-compare_back button,
-    .st-key-compare_back_empty button,
-    div[data-testid="stMainBlockContainer"] .st-key-compare_back button,
-    div[data-testid="stMainBlockContainer"] .st-key-compare_back_empty button {
-      background: transparent !important;
-      background-image: none !important;
-      border: none !important;
-      border-radius: 0 !important;
-      box-shadow: none !important;
-      color: #808b84 !important;
-      font-size: 13px !important;
-      font-weight: 400 !important;
-      padding: 0 !important;
-      min-height: 30px !important;
-      width: auto !important;
-    }
-    .st-key-compare_back button:hover,
-    .st-key-compare_back_empty button:hover {
-      background: transparent !important;
-      color: #56635a !important;
-      box-shadow: none !important;
-    }
-    </style>
-    <span class="compare-page-marker"></span>
-    """, unsafe_allow_html=True)
-
-
-def _prediction_card(choice, jpeg, model_type, predict_three_models):
-    """Both result panels share the same dimensions and probability layout."""
-    if choice["kind"] == "registered":
-        _registered_results_iframe(
-            choice["model"]["model_url"], jpeg,
-            display_name=choice["name"],
-        )
-        return
-
-    try:
-        prediction = predict_three_models(
-            io.BytesIO(jpeg), include_fruit=(model_type == "実")
-        )
-        result = prediction[MODEL_KEYS[model_type]]
-        label = escape(str(result["label"]))
-        score = max(0.0, min(100.0, float(result["score"]) * 100))
-        rows = []
-        for item in sorted(result.get("class_scores", []), key=lambda x: x["score"], reverse=True):
-            name = escape(str(item["label"]))
-            pct = max(0.0, min(100.0, float(item["score"]) * 100))
-            rows.append(
-                f'<div class="line"><span>{name}</span><strong>{pct:.1f}%</strong></div>'
-                f'<div class="bar"><div class="fill" style="width:{pct:.1f}%"></div></div>'
-            )
-        detail = (
-            '<div class="all-scores"><div class="all-scores-title">各分類の予測確率</div>'
-            + "".join(rows) + '</div>'
-        ) if rows else ""
-        card_html = (
-            '<div class="compare-unified-panel">'
-            f'<div class="head">{escape(str(choice["name"]))}</div>'
-            '<div class="label">判定結果</div>'
-            f'<div class="status">{label}</div>'
-            f'<div class="score">予測確率 {score:.1f}%</div>'
-            + detail + '</div>'
-        )
-        st.markdown(card_html, unsafe_allow_html=True)
-    except Exception:
-        st.error("元のモデルで判定できませんでした。")
-
-
-
-def show(predict_three_models):
-    _page_style()
-    st.markdown(
-        '<div class="compare-heading">AIモデルの比較診断</div>',
-        unsafe_allow_html=True,
-    )
-    st.markdown(
-        '<div class="compare-subtitle">比較したい2つのモデルを選び、同じ写真で診断します。</div>',
-        unsafe_allow_html=True,
-    )
-
-    models, error = _get_models()
+    models, error = _registered_models(category)
+    if error:
+        st.warning(error)
+        return None
     if not models:
-        st.info("比較できるモデルがありません。公開モデルか、自分が登録したモデルが必要です。")
-        _left, center, _right = st.columns([1, 1.35, 1])
-        with center:
-            if st.button("自分のモデルを登録する", key="compare_go_register", use_container_width=True):
-                _navigate("model_registry")
-        if st.button("← 1ページ前に戻る", key="compare_back_empty"):
-            _navigate("model_improve")
+        st.info(f"登録済みの{category}モデルがありません。「AIモデルを登録する」で登録すると選べます。")
+        return None
+    by_id = {str(m["id"]): m for m in models}
+    model_id = st.selectbox("登録済みの改善モデル", list(by_id),
+                            format_func=lambda mid: str(by_id[mid].get("name") or "名称未設定"),
+                            key="pi_registered_model_id")
+    if not model_id:
+        return None
+    selected = by_id[model_id]
+    try:
+        labels = _registered_labels(selected.get("model_url"))
+    except ValueError as exc:
+        st.error(str(exc))
+        return None
+    st.caption(f"選択中：{selected.get('name', '')} ／ 分類 {len(labels)}件（登録モデルから取得）")
+    defaults = {name: ADVICE[category].get(name, "この診断結果に合うアドバイスを入力してください。") for name in labels}
+    return ("registered:" + model_id, category, labels, defaults)
+
+
+def _show_advice():
+    st.markdown('<div class="pi-title">アドバイスの内容を改善する</div>', unsafe_allow_html=True)
+    selected = _select_advice_model()
+    if selected is None:
         return
+    identity, category, labels, defaults = selected
+    variable = {"全体": "whole_result", "葉": "leaf_result", "実": "fruit_result"}[category]
+    loaded = _load_selector(identity, "advice")
+    st.markdown('<div class="pi-step"><span class="pi-circle">2</span>プログラムを書き換えよう</div>', unsafe_allow_html=True)
+    st.caption("選んだモデルの分類をすべて表示します。緑の枠内の文章だけ変更できます。")
+    # 登録モデルIDをキーに含め、異なるモデル間で変更内容が混ざるのを防ぐ。
+    edits = {}
+    with st.container(key="pi_code_editor"):
+        st.markdown('<div class="pi-code-head">Python ｜ 条件分岐（学習用）</div>', unsafe_allow_html=True)
+        for i, label in enumerate(labels):
+            prefix = "if" if i == 0 else "elif"
+            _line(f'{prefix} {variable} == {label!r}:')
+            a, b = st.columns([1.3, 5.3], vertical_alignment="center", gap="small")
+            with a:
+                _line('    advice = "')
+            with b:
+                existing_map = loaded.get("advice_map") or {} if loaded else {}
+                initial = existing_map.get(label, defaults[label])
+                edits[label] = st.text_input(
+                    f"{label} のアドバイス", value=initial, label_visibility="collapsed",
+                    key=f"pi_edit_v3_{identity}_{loaded.get('id') if loaded else 'new'}_{i}",
+                )
+        _line('else:')
+        _line('    advice = "診断結果に対応するアドバイスが未設定です。"')
+        _line('print(advice)')
 
-    st.markdown(
-        '<div class="compare-step">① 比較するモデルを2つ選択</div>',
-        unsafe_allow_html=True,
-    )
-    categories = list(MODEL_KEYS)
-    requested_id = st.session_state.pop("compare_requested_model_id", None)
-    requested_model = next(
-        (m for m in models if str(m.get("id")) == str(requested_id)),
-        None,
-    ) if requested_id is not None else None
-    if requested_model:
-        st.session_state.compare_category = requested_model["model_type"]
-    if st.session_state.get("compare_category") not in categories:
-        st.session_state.compare_category = "株全体"
+    with st.expander("書き換え後のPythonプログラム全体を見る"):
+        st.code(_format_code(variable, labels, edits), language="python")
+    st.caption("※ 条件分岐は教材用の表現です。モデル自体の学習内容は変更されません。")
 
-    category = st.selectbox(
-        "比較する種類",
-        categories,
-        key="compare_category",
-    )
-    choices = [{
-        "id": "original",
-        "kind": "original",
-        "name": f"元のモデル（{category}）",
-    }]
-    for row in models:
-        if row["model_type"] == category:
-            choices.append({
-                "id": "registered:" + str(row["id"]),
-                "kind": "registered",
-                "name": f"{row['name']}（{'公開' if row.get('is_public') else '本人のみ'}）",
-                "model": row,
-            })
-    choices_by_id = {c["id"]: c for c in choices}
-    ids = list(choices_by_id)
-    if len(choices) < 2:
-        st.info("この種類の改善モデルが登録されていません。")
-        if st.button("← 1ページ前に戻る", key="compare_back_empty"):
-            _navigate("model_improve")
-        return
+    st.markdown('<div class="pi-step"><span class="pi-circle">3</span>実行して比較しよう</div>', unsafe_allow_html=True)
+    test_label = st.selectbox("試す診断結果", labels, key=f"pi_test_label_v2_{identity}")
+    if st.button("▶ プログラムを実行する", type="primary", use_container_width=True,
+                 key="pi_execute_advice"):
+        if not all(value.strip() for value in edits.values()):
+            st.error("空欄のアドバイスがあります。文章を入力してください。")
+        else:
+            st.session_state["pi_comparison"] = (identity, test_label, defaults[test_label], edits[test_label], dict(edits))
+    result = st.session_state.get("pi_comparison")
+    if result and result[:2] == (identity, test_label) and len(result) == 5 and result[4] == edits:
+        _, _, before, after, _ = result
+        left, right = st.columns(2)
+        with left:
+            with st.container(border=True):
+                st.markdown("**変更前**")
+                st.write(before)
+        with right:
+            with st.container(border=True):
+                st.markdown("**変更後**")
+                st.write(after)
+        st.caption("変更内容を保存すると、本人の診断で使用する改善版として選べます。")
+        _persist_section("advice", identity, category, labels,
+                         _format_code(variable, labels, edits), defaults, edits)
 
-    if st.session_state.get("compare_first") not in choices_by_id:
-        st.session_state.compare_first = "original"
-    if requested_model and requested_model["model_type"] == category:
-        st.session_state.compare_second = "registered:" + str(requested_model["id"])
-    if (st.session_state.get("compare_second") not in choices_by_id
-            or st.session_state.compare_second == st.session_state.compare_first):
-        st.session_state.compare_second = next(
-            i for i in ids if i != st.session_state.compare_first
-        )
 
-    first_col, second_col = st.columns(2, gap="medium")
-    with first_col:
-        first_id = st.selectbox(
-            "モデル①（左側に表示）",
-            ids,
-            format_func=lambda i: choices_by_id[i]["name"],
-            key="compare_first",
-        )
-    with second_col:
-        second_id = st.selectbox(
-            "モデル②（右側に表示）",
-            ids,
-            format_func=lambda i: choices_by_id[i]["name"],
-            key="compare_second",
-        )
+def _condition_template(model):
+    """元の分類・アドバイスを含む、編集可能なPythonテンプレート。"""
+    variable = {"全体": "whole_result", "葉": "leaf_result", "実": "fruit_result"}[model]
+    return _format_code(variable, list(ADVICE[model]), ADVICE[model])
 
-    same_model = first_id == second_id
-    if same_model:
-        st.info("異なる2つのモデルを選んでください。")
 
-    st.markdown(
-        '<div class="compare-step">② 比較するミニトマトの写真</div>',
-        unsafe_allow_html=True,
-    )
-    st.session_state.setdefault("compare_photo_counter", 0)
-    st.session_state.setdefault("compare_saved_jpeg", None)
-    jpeg = st.session_state.compare_saved_jpeg
-    if jpeg is None:
-        _, center, _ = st.columns([1, 2, 1])
-        with center:
-            photo = st.file_uploader(
-                "比較する写真を選択",
-                type=["jpg", "jpeg", "png", "heic", "heif"],
-                key=f"compare_photo_{st.session_state.compare_photo_counter}",
+def _validate_and_run_code(code, variable, test_value):
+    """学習用コードを安全な構文に限定して解釈する。exec/evalは使わない。"""
+    if len(code) > 16000:
+        raise ValueError("プログラムが長すぎます（16,000文字以内）。")
+    try:
+        tree = ast.parse(code, mode="exec")
+    except SyntaxError as error:
+        raise ValueError(f"{error.lineno}行目にPythonの書き方の誤りがあります。") from error
+    if len(list(ast.walk(tree))) > 400:
+        raise ValueError("プログラムが複雑すぎます。")
+
+    def check_test(node):
+        return (isinstance(node, ast.Compare)
+                and isinstance(node.left, ast.Name) and node.left.id == variable
+                and len(node.ops) == 1
+                and isinstance(node.ops[0], (ast.Eq, ast.NotEq))
+                and len(node.comparators) == 1
+                and isinstance(node.comparators[0], ast.Constant)
+                and isinstance(node.comparators[0].value, str))
+
+    def check_assign(node):
+        return (isinstance(node, ast.Assign) and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
+                and node.targets[0].id == "advice"
+                and isinstance(node.value, ast.Constant)
+                and isinstance(node.value.value, str))
+
+    def check_chain(node):
+        count = 0
+        while isinstance(node, ast.If):
+            count += 1
+            if count > 30 or not check_test(node.test):
+                raise ValueError("条件は選択したモデルの結果を == または != で比較してください。")
+            if len(node.body) != 1 or not check_assign(node.body[0]):
+                raise ValueError('各条件の中には advice = "文章" を1つ書いてください。')
+            node = node.orelse[0] if len(node.orelse) == 1 and isinstance(node.orelse[0], ast.If) else node.orelse
+        if node and (not isinstance(node, list) or len(node) != 1 or not check_assign(node[0])):
+            raise ValueError('else の中には advice = "文章" を書いてください。')
+
+    if len(tree.body) not in (1, 2) or not isinstance(tree.body[0], ast.If):
+        raise ValueError("if / elif / else の条件分岐から始めてください。")
+    if len(tree.body) == 2:
+        output = tree.body[1]
+        if not (isinstance(output, ast.Expr) and isinstance(output.value, ast.Call)
+                and isinstance(output.value.func, ast.Name)
+                and output.value.func.id == "print"
+                and len(output.value.args) == 1
+                and isinstance(output.value.args[0], ast.Name)
+                and output.value.args[0].id == "advice"
+                and not output.value.keywords):
+            raise ValueError("最後には print(advice) を書いてください。")
+    check_chain(tree.body[0])
+
+    node = tree.body[0]
+    while isinstance(node, ast.If):
+        cond = node.test
+        matched = test_value == cond.comparators[0].value
+        if isinstance(cond.ops[0], ast.NotEq):
+            matched = not matched
+        if matched:
+            return node.body[0].value.value
+        node = node.orelse[0] if len(node.orelse) == 1 and isinstance(node.orelse[0], ast.If) else node.orelse
+    if isinstance(node, list) and node:
+        return node[0].value.value
+    return "（この診断結果ではアドバイスが設定されませんでした）"
+
+
+def _show_conditions():
+    """② 条件分岐は、初期コード入りの単一エディタで自由に編集する。"""
+    st.markdown('<div class="pi-title">アドバイスの仕組みを改善する</div>', unsafe_allow_html=True)
+    st.markdown('<div class="pi-step"><span class="pi-circle">1</span>改善するモデルを選ぼう</div>', unsafe_allow_html=True)
+    source = st.radio("使用するモデル", ["標準モデル", "改善したモデル"],
+                      horizontal=True, key="pi_condition_source")
+    model = st.radio("モデルの種類", ["全体", "葉", "実"],
+                     horizontal=True, key="pi_condition_category")
+    identity = "standard:" + model
+    defaults = ADVICE[model]
+    if source == "改善したモデル":
+        models, error = _registered_models(model)
+        if error:
+            st.warning(error)
+            return
+        if not models:
+            st.info("この種類の登録モデルがありません。先にモデルを登録してください。")
+            return
+        by_id = {str(item["id"]): item for item in models}
+        selected_id = st.selectbox("登録済みの改善モデル", list(by_id),
+            format_func=lambda mid: str(by_id[mid].get("name") or "名称未設定"),
+            key="pi_cond_registered_id")
+        if not selected_id:
+            return
+        try:
+            labels = _registered_labels(by_id[selected_id].get("model_url"))
+        except ValueError as exc:
+            st.error(str(exc))
+            return
+        identity = "registered:" + selected_id
+        defaults = {label: ADVICE[model].get(label, "栽培状況を確認しましょう。") for label in labels}
+    else:
+        labels = list(ADVICE[model])
+    variable = {"全体": "whole_result", "葉": "leaf_result", "実": "fruit_result"}[model]
+    st.markdown('<div class="pi-step"><span class="pi-circle">2</span>プログラムを書き換えよう</div>', unsafe_allow_html=True)
+    st.caption("条件とアドバイスを編集できます。")
+    # モデルごとの編集内容を別々に保持。再描画・切替時も途中の内容を維持する。
+    loaded = _load_selector(identity, "conditions")
+    editor_key = f"pi_free_code_{identity}_{loaded.get('id') if loaded else 'new'}"
+    epoch_key = f"pi_ace_epoch_{identity}_{loaded.get('id') if loaded else 'new'}"
+    initial_code = (str(loaded.get("code") or "") if loaded else _format_code(variable, labels, defaults))
+    st.session_state.setdefault(editor_key, initial_code)
+    st.session_state.setdefault(epoch_key, 0)
+
+    # コードの長さに合わせて高さを調整し、巨大な空白を作らない。
+    # タイトル・復元ボタン・エディタを一つの枠に収める。
+    with st.container(border=True, key="pi_ace_card"):
+        title_col, reset_col = st.columns([6.4, 1.5], vertical_alignment="center")
+        with title_col:
+            st.markdown("**Pythonコードを編集**")
+        with reset_col:
+            if st.button("↺ 初期状態に戻す", use_container_width=False,
+                         key=f"pi_reset_condition_{identity}_{loaded.get('id') if loaded else 'new'}"):
+                st.session_state[editor_key] = initial_code
+                st.session_state[epoch_key] += 1
+                st.session_state.pop("pi_condition_comparison", None)
+                st.rerun()
+
+        if st_ace is not None:
+            # 初期9行程度のコードなら11行分だけ表示し、追記に応じて伸びる。
+            code = st_ace(
+                value=st.session_state[editor_key],
+                language="python",
+                theme="chrome",
+                font_size=17,
+                tab_size=4,
+                show_gutter=True,
+                show_print_margin=False,
+                wrap=True,
+                auto_update=True,
+                min_lines=11,
+                max_lines=18,
+                key=f"pi_ace_{identity}_{loaded.get('id') if loaded else 'new'}_{st.session_state[epoch_key]}",
+            )
+            if code is None:
+                code = st.session_state[editor_key]
+            else:
+                st.session_state[editor_key] = code
+        else:
+            st.warning("色分け付きエディタを利用するには requirements.txt に streamlit-ace>=0.1.1 を追加してください。")
+            code = st.text_area(
+                "Pythonコード", value=st.session_state[editor_key],
+                height=275, key=f"pi_fallback_{identity}_{loaded.get('id') if loaded else 'new'}_{st.session_state[epoch_key]}",
                 label_visibility="collapsed",
             )
-            st.caption("JPG・PNG・HEIC／最大10MB")
-        if photo is not None:
-            try:
-                st.session_state.compare_saved_jpeg = _prepare_image(photo)
-                st.session_state.pop("compare_run_token", None)
-                st.rerun()
-            except (ValueError, OSError) as exc:
-                st.warning("写真を確認できませんでした：" + str(exc))
+            st.session_state[editor_key] = code
+
+    # ②は比較画面を出さず、編集したプログラムを直接保存できるようにする。
+    # コードは実行せず、許可したPython構文だけを検証して分類別アドバイスを求める。
+    try:
+        if not code.strip():
+            raise ValueError("プログラムを入力してください。")
+        after_map = {
+            label: _validate_and_run_code(code, variable, label)
+            for label in labels
+        }
+    except ValueError as exc:
+        st.warning(f"保存する前にプログラムを確認してください：{exc}")
     else:
-        _preview_photo(jpeg)
-        _a, center, _b = st.columns([1.4, 1, 1.4])
-        with center:
-            if st.button(
-                "写真を変更する",
-                key="compare_change_photo",
-                use_container_width=True,
-            ):
-                st.session_state.compare_saved_jpeg = None
-                st.session_state.compare_photo_counter += 1
-                st.session_state.pop("compare_run_token", None)
-                st.rerun()
+        _persist_section("conditions", identity, model, labels, code, defaults, after_map)
 
-        st.markdown(
-            '<div class="compare-step">③ 植物の状態を予想（任意）</div>',
-            unsafe_allow_html=True,
-        )
-        observed_options = (
-            ["分からない"]
-            + _observed_labels(MODEL_KEYS[category])
-            + ["その他・分類に当てはまらない"]
-        )
-        observed = st.selectbox(
-            "写真を観察して選択",
-            observed_options,
-            key=f"compare_observed_{MODEL_KEYS[category]}",
-            label_visibility="collapsed",
-        )
 
-        run_key = (category, first_id, second_id, jpeg)
-        if st.button(
-            "2つのAIで比較する",
-            type="primary",
-            use_container_width=True,
-            key="compare_run",
-            disabled=same_model,
-        ):
-            st.session_state.compare_run_token = run_key
-        if st.session_state.get("compare_run_token") == run_key and not same_model:
-            st.divider()
-            st.markdown("### 比較結果")
-            st.caption(f"比較する種類：{category}")
-            left, right = st.columns(2, gap="medium")
-            with left:
-                _prediction_card(
-                    choices_by_id[first_id], jpeg, category, predict_three_models
-                )
-            with right:
-                _prediction_card(
-                    choices_by_id[second_id], jpeg, category, predict_three_models
-                )
-            st.caption("予測確率とは、AIがそれぞれの状態にどのくらい当てはまると予測したかを示す数値です。正解率ではありません。")
-            if observed != "分からない":
-                st.markdown(f"**自分の観察結果：{escape(observed)}**")
+def show():
+    """app.py から program_improvement.show() を呼び出す入口。"""
+    _styles()
+    with st.container(key="pi_root"):
+        page = st.session_state.get("pi_page", "choose")
+        if page == "advice":
+            _show_advice()
+        elif page == "conditions":
+            _show_conditions()
+        elif page == "saved":
+            _show_saved()
+        else:
+            _choose()
+        if page in ("advice", "conditions", "saved"):
+            _return_to_choice()
 
-    if st.button("← 1ページ前に戻る", key="compare_back"):
-        _navigate("model_improve")
+
+if __name__ == "__main__":
+    st.set_page_config(page_title="プログラムを改善しよう | AI生育診断アプリ", page_icon="🌱", layout="centered")
+    show()
