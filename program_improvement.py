@@ -297,6 +297,42 @@ def _styles():
 .st-key-pi_root div[class*="st-key-pi_saved_card_"] [data-testid="stVerticalBlock"] {
     gap: .35rem !important;
 }
+/* 改善方法選択画面：3つのカードを同じ高さに揃える */
+.st-key-pi_root [class*="st-key-pi_menu_"] [data-testid="stVerticalBlock"] {
+    gap: .6rem !important;
+}
+.st-key-pi_root [class*="st-key-pi_menu_"] [data-testid="stVerticalBlockBorderWrapper"] {
+    background: #fff !important;
+    border: 1px solid #DFE8E1 !important;
+}
+.st-key-pi_root [class*="st-key-pi_menu_"] .pi-card-title {
+    font-size: clamp(.9rem, 1.1vw, 1.03rem) !important;
+    line-height: 1.45 !important;
+}
+.st-key-pi_root [class*="st-key-pi_menu_"] .pi-card-desc {
+    font-size: .83rem !important;
+    line-height: 1.55 !important;
+    min-height: 3.6em;
+}
+.st-key-pi_root [class*="st-key-pi_menu_"] button[kind="primary"] {
+    font-size: .86rem !important;
+    white-space: normal !important;
+    min-height: 2.9rem !important;
+    background: #3D8162 !important;
+    border-color: #3D8162 !important;
+    color: white !important;
+}
+.st-key-pi_open_diagnose_saved button {
+    background: #3D8162 !important;
+    border-color: #3D8162 !important;
+    color: #fff !important;
+    font-size: 1rem !important;
+    font-weight: 750 !important;
+    min-height: 3.05rem !important;
+}
+@media (max-width: 750px) {
+    .st-key-pi_root [class*="st-key-pi_menu_"] .pi-card-desc {min-height: 0;}
+}
 /* ① コードと穴埋め欄 */
 .st-key-pi_code_editor {
     background: #F5F9F6; border: 1px solid #DCE9E0;
@@ -421,28 +457,73 @@ def _return_to_choice():
 
 def _choose():
     st.markdown('<div class="pi-title">プログラムを改善しよう</div>', unsafe_allow_html=True)
-    left, right = st.columns(2, gap="medium")
-    with left:
-        with st.container(border=True):
+    first, second, third = st.columns(3, gap="small")
+    with first:
+        with st.container(border=True, key="pi_menu_advice_card"):
             st.markdown('<div class="pi-card-title"><span class="pi-circle">①</span>アドバイスの内容を改善する</div>', unsafe_allow_html=True)
             st.markdown('<div class="pi-card-desc">アドバイスの文章を、より具体的で分かりやすくします。</div>', unsafe_allow_html=True)
             if st.button("① 内容を改善する  ›", type="primary", use_container_width=True, key="pi_open_advice"):
                 _nav("advice")
                 st.rerun()
-    with right:
-        with st.container(border=True):
+    with second:
+        with st.container(border=True, key="pi_menu_conditions_card"):
             st.markdown('<div class="pi-card-title"><span class="pi-circle">②</span>アドバイスの仕組みを改善する</div>', unsafe_allow_html=True)
-            st.markdown('<div class="pi-card-desc">栽培状況に合わせて、異なるアドバイスを表示できるようにします。</div>', unsafe_allow_html=True)
+            st.markdown('<div class="pi-card-desc">栽培状況に合わせて、異なるアドバイスを表示します。</div>', unsafe_allow_html=True)
             if st.button("② 仕組みを改善する  ›", type="primary", use_container_width=True, key="pi_open_condition"):
                 _nav("conditions")
                 st.rerun()
-
+    with third:
+        with st.container(border=True, key="pi_menu_saved_card"):
+            st.markdown('<div class="pi-card-title"><span class="pi-circle">③</span>保存したプログラム</div>', unsafe_allow_html=True)
+            st.markdown('<div class="pi-card-desc">保存した内容を確認・再編集・削除できます。</div>', unsafe_allow_html=True)
+            if st.button("③ 保存したプログラムを見る  ›", type="primary", use_container_width=True, key="pi_open_saved"):
+                _nav("saved")
+                st.rerun()
 
     st.write("")
-    if st.button("📁 保存したプログラムを見る", key="pi_open_saved",
-                 type="primary", use_container_width=True):
-        _nav("saved")
+    if st.button("🌱 保存したプログラムで診断する", type="primary", key="pi_open_diagnose_saved",
+                 use_container_width=True):
+        _nav("diagnose_saved")
         st.rerun()
+
+
+def _show_diagnose_saved():
+    """Select one of the user's saved standard-model programs for a real diagnosis."""
+    st.markdown('<div class="pi-title">保存したプログラムで診断する</div>', unsafe_allow_html=True)
+    st.caption("使用するプログラムを選んで、ミニトマトの写真を診断しましょう。")
+    rows, error = _my_programs()
+    if error:
+        st.warning(error)
+        return
+    eligible = [r for r in rows if r.get("id") and r.get("model_source") == "standard"
+                and r.get("category") in ("全体", "葉", "実")
+                and r.get("model_identity") == "standard:" + str(r.get("category"))]
+    eligible.sort(key=lambda r: str(r.get("created_at") or ""), reverse=True)
+    if not eligible:
+        st.info("診断に使用できる保存済みプログラムはまだありません。標準モデルのプログラムを改善して保存してください。")
+        return
+    options = {str(r["id"]): r for r in eligible}
+    choice = st.selectbox(
+        "診断で使用するプログラム",
+        list(options),
+        format_func=lambda k: str(options[k].get("name") or "名称未設定") + "（" +
+            str(options[k].get("category")) + "／" +
+            _format_saved_datetime(options[k].get("created_at")) + "）",
+        key="pi_diagnosis_saved_choice",
+    )
+    row = options[choice]
+    with st.container(border=True):
+        st.markdown("**" + html.escape(str(row.get("name") or "名称未設定")) + "**")
+        st.caption(str(row.get("category")) + "モデル ／ 保存日時：" +
+                   _format_saved_datetime(row.get("created_at")))
+    if st.button("このプログラムを使って診断する", type="primary",
+                 use_container_width=True, key="pi_start_saved_diagnosis"):
+        # The diagnosis page checks current-user ownership in the database again.
+        st.session_state["diagnosis_program_id"] = choice
+        st.session_state["page"] = "diagnosis_upload"
+        st.session_state["force_scroll_top"] = True
+        st.rerun()
+    st.caption("現在は標準AIモデル用の保存プログラムに対応しています。登録した改善AIモデルそのものを使う診断は未対応です。")
 
 
 def _format_saved_datetime(value):
@@ -931,9 +1012,11 @@ def show():
             _show_conditions()
         elif page == "saved":
             _show_saved()
+        elif page == "diagnose_saved":
+            _show_diagnose_saved()
         else:
             _choose()
-        if page in ("advice", "conditions", "saved"):
+        if page in ("advice", "conditions", "saved", "diagnose_saved"):
             _return_to_choice()
 
 
