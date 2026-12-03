@@ -2582,6 +2582,9 @@ if st.session_state.page == "home":
                         unsafe_allow_html=True)
             if st.button("AI生育診断をはじめる", type="secondary", use_container_width=True,
                          key="home_start_diagnosis"):
+                st.session_state["combo_active"] = False
+                st.session_state.pop("combo_model_id", None)
+                st.session_state.pop("diagnosis_program_id", None)
                 st.session_state.page = "diagnosis_upload"
                 st.session_state.force_scroll_top = True
                 st.rerun()
@@ -2621,11 +2624,24 @@ if st.session_state.page == "home":
                         unsafe_allow_html=True)
             if st.button("プログラムの改善へ", use_container_width=True,
                          key="home_open_program_improvement"):
+                st.session_state["combo_active"] = False
+                st.session_state.pop("combo_model_id", None)
                 # 毎回、①・②と保存済み一覧の選択画面から開く。
                 st.session_state["pi_page"] = "choose"
                 st.session_state.page = "program_improvement"
                 st.session_state.force_scroll_top = True
                 st.rerun()
+
+    st.markdown('<div class="compact-home-heading">改善したアプリを試す</div>', unsafe_allow_html=True)
+    with st.container(border=True):
+        st.markdown('<div class="compact-home-card-title">改善したアプリで診断する</div>'
+                    '<div class="compact-home-card-desc">保存したAIモデルとプログラムを組み合わせ、標準の診断と比較します。</div>',
+                    unsafe_allow_html=True)
+        if st.button("改善したアプリで診断する", type="primary", use_container_width=True,
+                     key="home_open_combined_diagnosis"):
+            st.session_state.page = "combined_diagnosis_setup"
+            st.session_state.force_scroll_top = True
+            st.rerun()
 
     with st.expander("GitHub・アプリの開発に参加する"):
         st.link_button("ソースコードを見る", "https://github.com/yuika200-cmyk/tomato-diagnosis-lab",
@@ -2645,6 +2661,78 @@ elif st.session_state.page == "account":
 # =========================================================
 # ③ 写真アップロード画面
 # =========================================================
+elif st.session_state.page == "combined_diagnosis_setup":
+    if st.session_state.get("force_scroll_top", False):
+        force_scroll_top()
+        st.session_state.force_scroll_top = False
+    st.markdown("""<style>
+       .combo-title{font-size:25px;font-weight:850;color:#173e2c;margin:5px 0 6px;}
+       .combo-help{color:#65776b;font-size:14px;line-height:1.65;margin-bottom:12px;}
+       .combo-section{font-size:17px;font-weight:800;color:#234936;margin-top:8px;}
+       </style><div class="combo-title">改善したアプリで診断する</div>
+       <div class="combo-help">AIモデルとアドバイスプログラムをそれぞれ選択し、同じ写真を標準版と比較します。</div>""",
+       unsafe_allow_html=True)
+    combo_user = history_cloud.user()
+    if combo_user is None:
+        st.info("保存した改善版を選ぶにはログインが必要です。")
+        if st.button("ログイン・登録へ", key="combo_login", use_container_width=True):
+            st.session_state.page = "account"
+            st.rerun()
+    else:
+        db = history_cloud.client()
+        try:
+            model_rows = (db.table("model_registrations")
+                          .select("id,name,model_type,model_url")
+                          .eq("user_id", str(combo_user.id))
+                          .order("created_at", desc=True).execute().data or [])
+        except Exception:
+            model_rows = []
+            st.warning("登録AIモデルの一覧を読み込めませんでした。")
+        try:
+            program_rows = program_improvement.get_saved_programs_for_diagnosis() or []
+        except Exception:
+            program_rows = []
+            st.warning("保存プログラムの一覧を読み込めませんでした。")
+        model_options = {"standard": "標準AIモデル（全体・葉・実）"}
+        for m in model_rows:
+            model_options[str(m["id"])] = f'{m.get("name") or "名称未設定"}（{m.get("model_type") or "分類不明"}）'
+        program_options = {"standard": "標準のアドバイスプログラム"}
+        for pr in program_rows:
+            program_options[str(pr["id"])] = f'{pr.get("name") or "名称未設定"}（{pr.get("category") or "分類不明"}）'
+        st.markdown('<div class="combo-section">① 使用するAIモデル</div>', unsafe_allow_html=True)
+        model_choice = st.selectbox("使用するAIモデル", list(model_options),
+                                    format_func=lambda k:model_options[k], key="combo_model_choice",
+                                    label_visibility="collapsed")
+        if len(model_options) == 1:
+            st.caption("改善モデルがまだ登録されていません。標準モデルで試せます。")
+        st.markdown('<div class="combo-section">② 使用するプログラム</div>', unsafe_allow_html=True)
+        program_choice = st.selectbox("使用するアドバイスプログラム",list(program_options),
+                                      format_func=lambda k:program_options[k], key="combo_program_choice",
+                                      label_visibility="collapsed")
+        if len(program_options) == 1:
+            st.caption("改善プログラムがまだ保存されていません。標準版で試せます。")
+        chosen_model = next((m for m in model_rows if str(m.get("id")) == model_choice), None)
+        chosen_program = next((pr for pr in program_rows if str(pr.get("id")) == program_choice), None)
+        if chosen_model and chosen_program:
+            mcat = "全体" if chosen_model.get("model_type") == "株全体" else chosen_model.get("model_type")
+            pcat = chosen_program.get("category")
+            if mcat != pcat:
+                st.caption(f"改善AIは「{mcat}」、改善プログラムは「{pcat}」に適用します。")
+            if chosen_program.get("model_source") == "registered" and str(chosen_program.get("model_registration_id")) != model_choice:
+                st.warning("このプログラムは別の登録AIモデル用です。分類名が一致しない場合、共通のアドバイスが表示されます。")
+        st.info("比較は「標準モデル＋標準プログラム」と「今回選んだ組み合わせ」で行います。")
+        if st.button("写真を選んで診断する",type="primary",use_container_width=True,key="combo_go_upload"):
+            st.session_state["combo_active"] = True
+            st.session_state["combo_model_id"] = None if model_choice == "standard" else model_choice
+            if program_choice == "standard":
+                st.session_state.pop("diagnosis_program_id", None)
+            else:
+                st.session_state["diagnosis_program_id"] = program_choice
+            st.session_state.pop("diagnosis_selected_photo_bytes", None)
+            st.session_state.page = "diagnosis_upload"
+            st.session_state.force_scroll_top = True
+            st.rerun()
+
 elif st.session_state.page == "diagnosis_upload":
     if st.session_state.get("force_scroll_top", False):
         force_scroll_top()
@@ -2841,14 +2929,17 @@ elif st.session_state.page == "diagnosis_upload":
 
 
     registered_model = None
-    if selected_program and selected_program.get("model_source") == "registered":
+    combo_active = bool(st.session_state.get("combo_active", False))
+    combo_model_id = st.session_state.get("combo_model_id") if combo_active else None
+    # 組合せ診断ではAIモデルをプログラムと独立に指定する。通常の既存診断も維持。
+    if combo_model_id or (not combo_active and selected_program and selected_program.get("model_source") == "registered"):
         try:
             from model_registry import validate_model_url
             import history_cloud
             db, user = history_cloud.client(), history_cloud.user()
             if db is None or user is None:
                 raise ValueError("ログインが必要です。")
-            model_id = str(selected_program.get("model_registration_id") or "")
+            model_id = str(combo_model_id or selected_program.get("model_registration_id") or "")
             found = (db.table("model_registrations")
                        .select("id,name,model_type,model_url")
                        .eq("id",model_id).eq("user_id",str(user.id))
@@ -2856,14 +2947,20 @@ elif st.session_state.page == "diagnosis_upload":
             if not found:
                 raise ValueError("登録モデルが見つかりません。")
             registered_model = found[0]
-            required_type = "株全体" if selected_program.get("category") == "全体" else selected_program.get("category")
-            if registered_model["model_type"] != required_type:
-                raise ValueError("モデルの種類が保存プログラムと一致しません。")
+            if not combo_active:
+                required_type = "株全体" if selected_program.get("category") == "全体" else selected_program.get("category")
+                if registered_model["model_type"] != required_type:
+                    raise ValueError("モデルの種類が保存プログラムと一致しません。")
             registered_model["model_url"] = validate_model_url(registered_model["model_url"])
             st.caption("使用する改善AIモデル：" + str(registered_model.get("name") or "名称未設定"))
         except Exception:
             st.error("改善AIモデルを確認できません。登録モデルの設定を確認してください。")
             st.stop()
+
+    if combo_active:
+        model_display = str(registered_model.get("name") or "改善モデル") if registered_model else "標準AIモデル"
+        program_display = str(selected_program.get("name") or "改善プログラム") if selected_program else "標準プログラム"
+        st.caption(f"組み合わせ診断：{model_display} ＋ {program_display}")
 
     st.markdown('<div class="diagnosis-new-section">① 植え付け日</div>', unsafe_allow_html=True)
     known = st.checkbox("植え付け日が分かる", value=st.session_state.planting_date_known,
@@ -3003,7 +3100,7 @@ elif st.session_state.page == "diagnosis_upload":
 
     registered_prediction = None
     if registered_model is not None and whole_file is not None:
-        if selected_program.get("category") == "実" and not fruit_visible:
+        if registered_model.get("model_type") == "実" and not fruit_visible:
             st.info("実モデルの改善版を使う場合は、『写真に実が写っている』を選んでください。")
         else:
             try:
@@ -3043,7 +3140,8 @@ elif st.session_state.page == "diagnosis_upload":
                 # 登録モデルに対応する1分類だけをブラウザで判定した値に差し替える。
                 baseline_predictions = {key: dict(value) for key,value in predictions.items()}
                 if registered_model is not None:
-                    registered_key = {"全体":"whole","葉":"leaf","実":"fruit"}[selected_program["category"]]
+                    registered_category = "全体" if registered_model["model_type"] == "株全体" else registered_model["model_type"]
+                    registered_key = {"全体":"whole","葉":"leaf","実":"fruit"}[registered_category]
                     if registered_key not in predictions or registered_prediction is None:
                         st.error("改善AIの判定が完了していません。")
                         st.stop()
@@ -3120,7 +3218,18 @@ elif st.session_state.page == "diagnosis_upload":
                     buffer = io.BytesIO()
                     picture.save(buffer, format="JPEG", quality=83)
                     st.session_state.diagnosis_photo_bytes = buffer.getvalue()
+                if combo_active:
+                    st.session_state["combo_last_baseline"] = {k:dict(v) for k,v in baseline_predictions.items()}
+                    st.session_state["combo_last_improved"] = {k:dict(v) for k,v in predictions.items()}
+                    st.session_state["combo_last_standard_advice"] = str(standard_diagnosis_advice)
+                    st.session_state["combo_last_model_name"] = (str(registered_model.get("name") or "改善AIモデル") if registered_model else "標準AIモデル")
+                    st.session_state["combo_last_program_name"] = (str(selected_program.get("name") or "改善プログラム") if selected_program else "標準プログラム")
+                else:
+                    for ck in ("combo_last_baseline","combo_last_improved","combo_last_standard_advice",
+                               "combo_last_model_name","combo_last_program_name"):
+                        st.session_state.pop(ck, None)
                 st.session_state.diagnosis_used_program = selected_program
+
                 st.session_state.diagnosis_model_source = (
                     selected_program.get("model_source") if selected_program else None
                 )
@@ -3395,7 +3504,45 @@ elif st.session_state.page == "diagnosis_result":
     used_program_name = st.session_state.get("diagnosis_used_program_name")
     standard_advice = st.session_state.get("diagnosis_standard_advice")
     active_advice = str(record.get("model_advice", "") or "アドバイスはありません。")
-    if used_program_name and st.session_state.get("diagnosis_model_source") == "registered":
+    combo_baseline = st.session_state.get("combo_last_baseline") if st.session_state.get("combo_active") else None
+    if combo_baseline is not None:
+        chosen_results = st.session_state.get("combo_last_improved") or {}
+        baseline_advice = str(st.session_state.get("combo_last_standard_advice") or "")
+        improved_model_name = str(st.session_state.get("combo_last_model_name") or "標準AIモデル")
+        improved_program_name = str(st.session_state.get("combo_last_program_name") or "標準プログラム")
+        st.markdown('<div class="result-v2-section"><div class="result-v2-section-title">改善前後の診断比較</div>'
+                    '<div class="result-v2-note">同じ写真で標準の診断と今回の組み合わせを比較しています。</div></div>',
+                    unsafe_allow_html=True)
+        left_combo, right_combo = st.columns(2, gap="small")
+        def combo_details(preds):
+            for k,label in (("whole","株全体"),("leaf","葉"),("fruit","実")):
+                if k in preds:
+                    st.markdown(f"**{label}：** {escape(str(preds[k].get('label') or '判定なし'))}",
+                                unsafe_allow_html=True)
+                elif k == "fruit":
+                    st.caption("実：今回の診断対象外")
+        with left_combo:
+            with st.container(border=True):
+                st.markdown("**標準のアプリ**")
+                st.caption("標準AIモデル ＋ 標準プログラム")
+                combo_details(combo_baseline)
+                st.markdown("**アドバイス**")
+                st.write(baseline_advice or "アドバイスはありません。")
+        with right_combo:
+            with st.container(border=True):
+                st.markdown("**今回選んだアプリ**")
+                st.caption(f"{improved_model_name} ＋ {improved_program_name}")
+                combo_details(chosen_results)
+                st.markdown("**アドバイス**")
+                st.write(active_advice)
+        if baseline_advice == active_advice and all(
+            combo_baseline.get(k,{}).get("label") == chosen_results.get(k,{}).get("label")
+            for k in ("whole","leaf","fruit")
+        ):
+            st.caption("今回の写真では、標準版と選択した組み合わせの結果は同じでした。")
+        else:
+            st.caption("違いが出た分類やアドバイスを実際のトマトの状態と照らし合わせて確認しましょう。")
+    elif used_program_name and st.session_state.get("diagnosis_model_source") == "registered":
         st.markdown("#### AI判定の比較（同じ写真）")
         left_label, right_label = st.columns(2)
         with left_label:
@@ -3405,7 +3552,9 @@ elif st.session_state.page == "diagnosis_result":
             st.markdown("**登録した改善AIモデルの判定**")
             st.write(st.session_state.get("diagnosis_improved_label") or "判定なし")
         st.caption("分類名が異なるモデル同士では、同じ名称を持つとは限りません。実際の植物を観察して判断してください。")
-    if used_program_name and standard_advice is not None:
+    if combo_baseline is not None:
+        pass  # 組合せの比較は上にまとめて表示済み
+    elif used_program_name and standard_advice is not None:
         program_name_text = escape(str(used_program_name))
         original = str(standard_advice or "アドバイスはありません。")
         changed = active_advice
@@ -4022,3 +4171,4 @@ if st.session_state.page not in ("model_registry", "public_models", "registered_
     # ログイン中のマイページには専用の「ホーム画面に戻る」がある。
     if not (st.session_state.page == "account" and history_cloud.user() is not None):
         bottom_back_button()
+        
