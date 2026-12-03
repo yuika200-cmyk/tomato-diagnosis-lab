@@ -792,6 +792,19 @@ def _show_conditions():
             )
             st.session_state[editor_key] = code
 
+    # ②は比較画面を出さず、編集したプログラムを直接保存できるようにする。
+    # コードは実行せず、許可したPython構文だけを検証して分類別アドバイスを求める。
+    try:
+        if not code.strip():
+            raise ValueError("プログラムを入力してください。")
+        after_map = {
+            label: _validate_and_run_code(code, variable, label)
+            for label in labels
+        }
+    except ValueError as exc:
+        st.warning(f"保存する前にプログラムを確認してください：{exc}")
+    else:
+        _persist_section("conditions", identity, model, labels, code, defaults, after_map)
 
 
 def show():
