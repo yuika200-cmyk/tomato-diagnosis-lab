@@ -77,11 +77,11 @@ def show(embedded: bool = False):
     st.markdown('''<style>
     div[data-testid="stMainBlockContainer"]:has(.tm-sharing-header){max-width:970px!important}
     .tm-sharing-header{font-size:24px;font-weight:850;color:#173b2b;margin:3px 0 8px}
-    .tm-sharing-section-title{font-size:19px;font-weight:800;color:#173b2b;margin:10px 0 8px;line-height:1.5}
+    .tm-sharing-section-title{font-size:15px;font-weight:750;color:#173b2b;margin:9px 0 6px;line-height:1.45}
     .tm-sharing-caption{font-size:13px;color:#64766c;margin-bottom:17px}
     .tm-sharing-card{border:1px solid #dce9df;border-radius:12px;background:#fff;padding:13px 16px}
-    .tm-sharing-name{font-size:17px;font-weight:800;color:#173b2b}
-    .tm-sharing-date{font-size:13px;color:#64766c;margin-top:4px}
+    .tm-sharing-name{font-size:15px;font-weight:750;color:#173b2b}
+    .tm-sharing-date{font-size:12px;color:#64766c;margin-top:3px}
     [class*="st-key-tmshare"] button{border-radius:9px!important;font-size:14px!important;box-shadow:none!important}
     </style>''', unsafe_allow_html=True)
     if not embedded:
@@ -139,7 +139,7 @@ def show(embedded: bool = False):
             st.error('保存できませんでした。Supabaseのテーブル・Storageバケット・権限を確認してください。')
 
     st.divider()
-    st.markdown('### 自分が保存したモデル' if embedded else '### ② 自分が保存したモデル')
+    st.markdown('<div class="tm-sharing-section-title">' + ('自分が保存したモデル' if embedded else '② 自分が保存したモデル') + '</div>', unsafe_allow_html=True)
     try:
         mine, shared = _load(db, uid)
     except Exception:
@@ -202,7 +202,7 @@ def show(embedded: bool = False):
                     st.rerun()
 
     st.divider()
-    st.markdown('### 共有が許可されたモデル' if embedded else '### ③ ほかの人が編集を許可したモデル')
+    st.markdown('<div class="tm-sharing-section-title">' + ('共有が許可されたモデル' if embedded else '③ ほかの人が編集を許可したモデル') + '</div>', unsafe_allow_html=True)
     st.caption('取得した.tmファイルをTeachable Machineで開き、自分のコピーとして編集・再学習してください。')
     if not shared:
         st.caption('現在共有されている編集用モデルはありません。')
