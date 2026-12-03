@@ -2627,6 +2627,8 @@ if st.session_state.page == "home":
                         '<div class="compact-home-card-desc">学習写真を追加・分類し、AIの判定精度を高めます。</div>',
                         unsafe_allow_html=True)
             if st.button("AIモデルの改善へ", use_container_width=True, key="home_open_model_registry"):
+                # 常に3つの改善方法を選ぶ画面から開始する
+                st.session_state.model_improve_view = "choose"
                 st.session_state.page = "model_improve"
                 st.session_state.force_scroll_top = True
                 st.rerun()
@@ -4068,7 +4070,27 @@ elif st.session_state.page == "model_improve":
             st.link_button("Teachable Machineを開く", "https://teachablemachine.withgoogle.com/train/image", use_container_width=True)
             st.caption("学習後はモデルURLを取得して②で登録します。編集用データも残す場合は③で.tmファイルを保存します。")
         elif model_view == "register":
-            model_registry.show()
+            # 登録モジュール内の「1ページ前に戻る」は専用の戻り先に変更する。
+            # 元のボタンを二重に表示せず、登録機能はそのまま利用する。
+            _original_button = st.button
+            def _model_registry_nav_button(label, *args, **kwargs):
+                if "1ページ前に戻る" in str(label):
+                    clicked = _original_button(
+                        "← AIモデルの改善方法を選ぶ画面に戻る",
+                        *args, **kwargs,
+                    )
+                    if clicked:
+                        st.session_state.model_improve_view = "choose"
+                        st.session_state.page = "model_improve"
+                        st.session_state.force_scroll_top = True
+                        st.rerun()
+                    return False
+                return _original_button(label, *args, **kwargs)
+            try:
+                st.button = _model_registry_nav_button
+                model_registry.show()
+            finally:
+                st.button = _original_button
         elif model_view == "share":
             model_project_share.show(embedded=True)
             # 編集用プロジェクト保存ページだけ、改善方法選択画面への戻る操作を表示する。
