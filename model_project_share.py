@@ -83,6 +83,40 @@ def show(embedded: bool = False):
     .tm-sharing-name{font-size:15px;font-weight:750;color:#173b2b}
     .tm-sharing-date{font-size:12px;color:#64766c;margin-top:3px}
     [class*="st-key-tmshare"] button{border-radius:9px!important;font-size:14px!important;box-shadow:none!important}
+    /* 公開設定ボタン：有効時は緑に白文字、変更なしで無効時も読みやすく */
+    [class*="st-key-tmshare_update_"] button:not(:disabled){
+        background:#3D8162!important;border:1px solid #3D8162!important;
+        color:#FFFFFF!important;opacity:1!important;
+    }
+    [class*="st-key-tmshare_update_"] button:not(:disabled) p,
+    [class*="st-key-tmshare_update_"] button:not(:disabled) span{
+        color:#FFFFFF!important;opacity:1!important;
+    }
+    [class*="st-key-tmshare_update_"] button:disabled{
+        background:#F1F6F2!important;border:1px solid #C8D9CF!important;
+        color:#536D5E!important;opacity:1!important;cursor:not-allowed!important;
+    }
+    [class*="st-key-tmshare_update_"] button:disabled p,
+    [class*="st-key-tmshare_update_"] button:disabled span{
+        color:#536D5E!important;opacity:1!important;
+    }
+    /* 編集用データ保存フォームの送信ボタンもアプリの緑色に統一 */
+    div[data-testid="stFormSubmitButton"] button[kind="primary"]{
+        background-color:#3D8162!important;
+        border-color:#3D8162!important;
+        color:#FFFFFF!important;
+        border-radius:9px!important;
+        font-weight:650!important;
+    }
+    div[data-testid="stFormSubmitButton"] button[kind="primary"]:hover{
+        background-color:#326B51!important;
+        border-color:#326B51!important;
+        color:#FFFFFF!important;
+    }
+    div[data-testid="stFormSubmitButton"] button[kind="primary"] p,
+    div[data-testid="stFormSubmitButton"] button[kind="primary"] span{
+        color:#FFFFFF!important;
+    }
     </style>''', unsafe_allow_html=True)
     if not embedded:
         st.markdown(
