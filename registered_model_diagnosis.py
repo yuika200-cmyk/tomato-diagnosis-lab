@@ -89,13 +89,16 @@ def _registered_results_iframe(model_url, image_bytes, display_name='改善モ�
     photo_js = json.dumps("data:image/jpeg;base64," + base64.b64encode(image_bytes).decode("ascii"))
     html = r'''<!doctype html><html lang="ja"><head><meta charset="utf-8"/>
 <style>
-*{box-sizing:border-box}body{font-family:system-ui,-apple-system,sans-serif;color:#173b2b;margin:0;background:#fff}
-.panel{border:1px solid #d9e6dd;border-radius:12px;padding:17px;min-height:258px;overflow:visible}
+*{box-sizing:border-box}html,body{width:100%;height:100%;overflow:hidden}
+body{font-family:system-ui,-apple-system,sans-serif;color:#173b2b;margin:0;background:#fff}
+.panel{border:1px solid #d9e6dd;border-radius:12px;padding:17px;height:100%;overflow-y:auto;overflow-x:hidden;background:#fff}
 .head{font-size:14px;font-weight:800;color:#657d6c;margin-bottom:12px}
 .label{font-size:12px;color:#60756a;margin:10px 0 4px}
 #status{font-size:25px;font-weight:800;line-height:1.45;overflow-wrap:anywhere;margin:4px 0 12px}
 .score{font-size:13px;color:#6b7d72;margin-bottom:12px}.all-scores{border-top:1px solid #e4eee6;padding-top:10px;margin-top:12px}.all-scores-title{font-size:12px;font-weight:700;color:#506c5a;margin:0 0 10px}
-.line{display:flex;justify-content:space-between;gap:12px;font-size:12px;margin:12px 0 5px}
+.line{display:flex;align-items:baseline;justify-content:space-between;gap:10px;font-size:12px;margin:12px 0 5px;min-width:0}
+.line span{min-width:0;overflow-wrap:anywhere}
+.line strong{white-space:nowrap;flex:none;font-variant-numeric:tabular-nums}
 .bar{height:8px;background:#e8f1ea;border-radius:8px;overflow:hidden}
 .fill{background:#4b9b68;height:100%;border-radius:8px}
 .note{font-size:11px;color:#75847a;line-height:1.5;margin-top:14px}
@@ -126,7 +129,7 @@ const bar=node('div','bar'),fill=node('div','fill');fill.style.width=pct+'%';bar
 })();
 </script></body></html>'''
     html = html.replace("__URL__", model_js).replace("__PHOTO__", photo_js).replace("__TITLE__", display_name_js)
-    components.html(html, height=700, scrolling=True)
+    components.html(html, height=420, scrolling=False)
 
 
 def _observed_labels(model_key):
@@ -182,6 +185,24 @@ def _page_style():
     .compare-result-title {font-size:18px;font-weight:800;margin:10px 0 0;color:#234b35}
     .compare-prediction {font-size:25px;font-weight:850;line-height:1.35;color:#173b2b;margin:10px 0}
     .compare-prob {font-size:13px;color:#687c70;margin-top:10px}
+    /* 元のモデル・改善モデルの結果カードを同じ大きさにする */
+    .compare-unified-panel {
+      box-sizing:border-box; height:420px; padding:17px;
+      overflow-y:auto; overflow-x:hidden;
+      border:1px solid #d9e6dd; border-radius:12px; background:#fff;
+      font-family:system-ui,-apple-system,sans-serif; color:#173b2b;
+    }
+    .compare-unified-panel .head {font-size:14px;font-weight:800;color:#657d6c;margin-bottom:12px}
+    .compare-unified-panel .label {font-size:12px;color:#60756a;margin:10px 0 4px}
+    .compare-unified-panel .status {font-size:25px;font-weight:800;line-height:1.45;overflow-wrap:anywhere;margin:4px 0 12px}
+    .compare-unified-panel .score {font-size:13px;color:#6b7d72;margin-bottom:12px}
+    .compare-unified-panel .all-scores {border-top:1px solid #e4eee6;padding-top:10px;margin-top:12px}
+    .compare-unified-panel .all-scores-title {font-size:12px;font-weight:700;color:#506c5a;margin:0 0 10px}
+    .compare-unified-panel .line {display:flex;align-items:baseline;justify-content:space-between;gap:10px;font-size:12px;margin:12px 0 5px;min-width:0}
+    .compare-unified-panel .line span {min-width:0;overflow-wrap:anywhere}
+    .compare-unified-panel .line strong {white-space:nowrap;flex:none;font-variant-numeric:tabular-nums}
+    .compare-unified-panel .bar {height:8px;background:#e8f1ea;border-radius:8px;overflow:hidden}
+    .compare-unified-panel .fill {background:#4b9b68;height:100%;border-radius:8px}
 
     div[data-testid="stMainBlockContainer"]:has(.compare-page-marker)
       [data-testid="stFileUploader"] section,
@@ -248,47 +269,45 @@ def _page_style():
 
 
 def _prediction_card(choice, jpeg, model_type, predict_three_models):
-    """Render either the original Python classifier or a registered TFJS model."""
+    """Both result panels share the same dimensions and probability layout."""
     if choice["kind"] == "registered":
         _registered_results_iframe(
             choice["model"]["model_url"], jpeg,
             display_name=choice["name"],
         )
         return
-    with st.container(border=True):
-        st.markdown(f"**{escape(choice['name'])}**")
-        st.caption("判定結果")
-        try:
-            prediction = predict_three_models(
-                io.BytesIO(jpeg), include_fruit=(model_type == "実")
-            )
-            result = prediction[MODEL_KEYS[model_type]]
-            label = str(result["label"])
-            score = float(result["score"]) * 100
-            st.markdown(
-                f'<div class="compare-prediction">{escape(label)}</div>',
-                unsafe_allow_html=True,
-            )
-            st.markdown(
-                f'<div class="compare-prob">予測確率 {score:.1f}%</div>',
-                unsafe_allow_html=True,
-            )
-            all_scores = result.get("class_scores", [])
-            if all_scores:
-                st.divider()
-                st.markdown("**各分類の予測確率**")
-                for item in sorted(all_scores, key=lambda x: x["score"], reverse=True):
-                    name = str(item["label"])
-                    percent = max(0.0, min(100.0, float(item["score"]) * 100))
-                    left, right = st.columns([4, 1], gap="small")
-                    with left:
-                        st.markdown(escape(name), unsafe_allow_html=False)
-                    with right:
-                        st.markdown(f"**{percent:.1f}%**")
-                    st.progress(percent / 100)
 
-        except Exception:
-            st.error("元のモデルで判定できませんでした。")
+    try:
+        prediction = predict_three_models(
+            io.BytesIO(jpeg), include_fruit=(model_type == "実")
+        )
+        result = prediction[MODEL_KEYS[model_type]]
+        label = escape(str(result["label"]))
+        score = max(0.0, min(100.0, float(result["score"]) * 100))
+        rows = []
+        for item in sorted(result.get("class_scores", []), key=lambda x: x["score"], reverse=True):
+            name = escape(str(item["label"]))
+            pct = max(0.0, min(100.0, float(item["score"]) * 100))
+            rows.append(
+                f'<div class="line"><span>{name}</span><strong>{pct:.1f}%</strong></div>'
+                f'<div class="bar"><div class="fill" style="width:{pct:.1f}%"></div></div>'
+            )
+        detail = (
+            '<div class="all-scores"><div class="all-scores-title">各分類の予測確率</div>'
+            + "".join(rows) + '</div>'
+        ) if rows else ""
+        card_html = (
+            '<div class="compare-unified-panel">'
+            f'<div class="head">{escape(str(choice["name"]))}</div>'
+            '<div class="label">判定結果</div>'
+            f'<div class="status">{label}</div>'
+            f'<div class="score">予測確率 {score:.1f}%</div>'
+            + detail + '</div>'
+        )
+        st.markdown(card_html, unsafe_allow_html=True)
+    except Exception:
+        st.error("元のモデルで判定できませんでした。")
+
 
 
 def show(predict_three_models):
