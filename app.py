@@ -24,6 +24,9 @@ import auth_screen
 import model_registry
 import registered_model_diagnosis
 import program_improvement
+import registered_inference
+import program_evaluation
+import model_project_share
 import training_gallery
 import bulk_classifier
 
@@ -2815,8 +2818,12 @@ elif st.session_state.page == "diagnosis_upload":
         selected_program = next(
             (row for row in own_programs
              if str(row.get("id")) == str(selected_program_id)
-             and row.get("model_source") == "standard"
-             and row.get("model_identity") == "standard:" + str(row.get("category"))),
+             and ( (row.get("model_source") == "standard"
+                    and row.get("model_identity") == "standard:" + str(row.get("category")))
+                   or (row.get("model_source") == "registered"
+                       and str(row.get("model_identity") or "").startswith("registered:")
+                       and str(row.get("model_registration_id") or "") ==
+                           str(row.get("model_identity") or "").split(":",1)[1]))),
             None,
         )
         if selected_program:
@@ -2833,6 +2840,31 @@ elif st.session_state.page == "diagnosis_upload":
             st.warning("保存した改善プログラムを読み込めませんでした。標準のアドバイスで診断します。")
             st.session_state.pop("diagnosis_program_id", None)
 
+
+    registered_model = None
+    if selected_program and selected_program.get("model_source") == "registered":
+        try:
+            from model_registry import validate_model_url
+            import history_cloud
+            db, user = history_cloud.client(), history_cloud.user()
+            if db is None or user is None:
+                raise ValueError("ログインが必要です。")
+            model_id = str(selected_program.get("model_registration_id") or "")
+            found = (db.table("model_registrations")
+                       .select("id,name,model_type,model_url")
+                       .eq("id",model_id).eq("user_id",str(user.id))
+                       .limit(1).execute().data or [])
+            if not found:
+                raise ValueError("登録モデルが見つかりません。")
+            registered_model = found[0]
+            required_type = "株全体" if selected_program.get("category") == "全体" else selected_program.get("category")
+            if registered_model["model_type"] != required_type:
+                raise ValueError("モデルの種類が保存プログラムと一致しません。")
+            registered_model["model_url"] = validate_model_url(registered_model["model_url"])
+            st.caption("使用する改善AIモデル：" + str(registered_model.get("name") or "名称未設定"))
+        except Exception:
+            st.error("改善AIモデルを確認できません。登録モデルの設定を確認してください。")
+            st.stop()
 
     st.markdown('<div class="diagnosis-new-section">① 植え付け日</div>', unsafe_allow_html=True)
     known = st.checkbox("植え付け日が分かる", value=st.session_state.planting_date_known,
@@ -2970,7 +3002,22 @@ elif st.session_state.page == "diagnosis_upload":
     if missing_models:
         st.error("AI診断用の学習済みモデルが未配置です。管理者にお問い合わせください。写真や記録は送信されません。")
 
-    if st.button("診断する", use_container_width=True, disabled=bool(missing_models)):
+    registered_prediction = None
+    if registered_model is not None and whole_file is not None:
+        if selected_program.get("category") == "実" and not fruit_visible:
+            st.info("実モデルの改善版を使う場合は、『写真に実が写っている』を選んでください。")
+        else:
+            try:
+                registered_prediction = registered_inference.predict(
+                    whole_file.getvalue(), registered_model["model_url"], str(registered_model["id"])
+                )
+            except (ValueError, OSError) as exc:
+                st.error("改善モデルで判定できませんでした：" + str(exc))
+            if registered_prediction is None:
+                st.caption("改善モデルの判定が完了すると、診断ボタンが使えるようになります。")
+    ready = (registered_model is None or registered_prediction is not None)
+    if st.button("診断する", use_container_width=True,
+                 disabled=bool(missing_models) or not ready):
         if whole_file is None:
             st.warning("全体写真を1枚アップロードしてください。")
         elif plant_type != "トマト":
@@ -2993,9 +3040,19 @@ elif st.session_state.page == "diagnosis_upload":
                     )
                 else:
                     progress_value, harvest_basis = None, "今回の写真に実が写っていないため、算出していません。"
+                # 標準モデルの判定を比較用に保持したうえで、
+                # 登録モデルに対応する1分類だけをブラウザで判定した値に差し替える。
+                baseline_predictions = {key: dict(value) for key,value in predictions.items()}
+                if registered_model is not None:
+                    registered_key = {"全体":"whole","葉":"leaf","実":"fruit"}[selected_program["category"]]
+                    if registered_key not in predictions or registered_prediction is None:
+                        st.error("改善AIの判定が完了していません。")
+                        st.stop()
+                    predictions[registered_key] = registered_prediction
+
                 # 選択した改善プログラムのアドバイスだけ差し替える。
                 # AIの判定モデル自体は標準のままで、他のモデルのアドバイスは維持する。
-                standard_diagnosis_advice = model_advice(predictions)
+                standard_diagnosis_advice = model_advice(baseline_predictions)
                 diagnosis_advice = standard_diagnosis_advice
                 if selected_program is not None:
                     try:
@@ -3064,6 +3121,18 @@ elif st.session_state.page == "diagnosis_upload":
                     buffer = io.BytesIO()
                     picture.save(buffer, format="JPEG", quality=83)
                     st.session_state.diagnosis_photo_bytes = buffer.getvalue()
+                st.session_state.diagnosis_used_program = selected_program
+                st.session_state.diagnosis_model_source = (
+                    selected_program.get("model_source") if selected_program else None
+                )
+                compared_category = selected_program.get("category") if selected_program else None
+                compared_key = {"全体":"whole","葉":"leaf","実":"fruit"}.get(compared_category)
+                st.session_state.diagnosis_baseline_label = (
+                    baseline_predictions.get(compared_key,{}).get("label", "") if compared_key else ""
+                )
+                st.session_state.diagnosis_improved_label = (
+                    predictions.get(compared_key,{}).get("label", "") if compared_key else ""
+                )
                 st.session_state.diagnosis_used_program_name = (
                     str(selected_program.get("name") or "名称未設定") if selected_program else None
                 )
@@ -3327,6 +3396,16 @@ elif st.session_state.page == "diagnosis_result":
     used_program_name = st.session_state.get("diagnosis_used_program_name")
     standard_advice = st.session_state.get("diagnosis_standard_advice")
     active_advice = str(record.get("model_advice", "") or "アドバイスはありません。")
+    if used_program_name and st.session_state.get("diagnosis_model_source") == "registered":
+        st.markdown("#### AI判定の比較（同じ写真）")
+        left_label, right_label = st.columns(2)
+        with left_label:
+            st.markdown("**標準AIモデルの判定**")
+            st.write(st.session_state.get("diagnosis_baseline_label") or "判定なし")
+        with right_label:
+            st.markdown("**登録した改善AIモデルの判定**")
+            st.write(st.session_state.get("diagnosis_improved_label") or "判定なし")
+        st.caption("分類名が異なるモデル同士では、同じ名称を持つとは限りません。実際の植物を観察して判断してください。")
     if used_program_name and standard_advice is not None:
         program_name_text = escape(str(used_program_name))
         original = str(standard_advice or "アドバイスはありません。")
@@ -3368,7 +3447,7 @@ elif st.session_state.page == "diagnosis_result":
             f'<div class="result-v2-advice-panel-text">{improved_text}</div></div>'
             '</div>'
             f'<div class="result-v2-advice-feedback">{escape(feedback)}</div>'
-            '<div class="result-v2-advice-comparison-note">同じ写真・同じAI判定でアドバイスを比較しています。'
+            '<div class="result-v2-advice-comparison-note">同じ写真を使い、標準AIと選択した改善版のアドバイスを比較しています。'
             'AIの診断結果は参考情報です。</div>'
             '</div>', unsafe_allow_html=True,
         )
@@ -3378,6 +3457,15 @@ elif st.session_state.page == "diagnosis_result":
             f'<div class="result-v2-advice-content">{escape(active_advice)}</div>'
             '<div class="result-v2-note">ⓘ AIの診断結果は参考情報です。実際の作物の状態や栽培記録も確認してください。</div>'
             '</div>', unsafe_allow_html=True,
+        )
+
+    evaluated_program = st.session_state.get("diagnosis_used_program")
+    if evaluated_program and used_program_name and standard_advice is not None:
+        program_evaluation.evaluation_form(
+            evaluated_program,
+            st.session_state.get("diagnosis_baseline_label", ""),
+            st.session_state.get("diagnosis_improved_label", ""),
+            str(standard_advice), active_advice,
         )
 
     st.markdown('<div class="result-v2-memo-title">📝 観察メモ</div>', unsafe_allow_html=True)
@@ -3808,6 +3896,11 @@ elif st.session_state.page == "model_improve":
         st.session_state.force_scroll_top = True
         st.rerun()
 
+    if st.button("編集できるAIモデルを共有・利用する", key="hub_project_share", use_container_width=True):
+        st.session_state.page = "model_project_share"
+        st.session_state.force_scroll_top = True
+        st.rerun()
+
     st.markdown(
         '<div class="hub-tm-note">新しくモデルを作成する場合：'
         '<a class="hub-tm-link" href="https://teachablemachine.withgoogle.com/train/image" '
@@ -3845,6 +3938,9 @@ elif st.session_state.page == "model_choice":
 # =========================================================
 # ⑦ AIモデル登録・一覧（既存診断機能とは独立）
 # =========================================================
+elif st.session_state.page == "model_project_share":
+    model_project_share.show()
+
 elif st.session_state.page == "model_registry":
     model_registry.show()
 
@@ -3942,7 +4038,7 @@ elif st.session_state.page == "training_gallery":
 elif st.session_state.page == "bulk_classifier":
     bulk_classifier.show(load_tm_model, load_tm_labels)
 # モデル登録・比較診断には各画面に戻るボタンがあるため重複表示しない。
-if st.session_state.page not in ("model_registry", "public_models", "registered_model_diagnosis"):
+if st.session_state.page not in ("model_registry", "public_models", "registered_model_diagnosis", "model_project_share"):
     # ログイン中のマイページには専用の「ホーム画面に戻る」がある。
     if not (st.session_state.page == "account" and history_cloud.user() is not None):
         bottom_back_button()

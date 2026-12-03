@@ -488,26 +488,29 @@ def _choose():
 
 
 def _show_diagnose_saved():
-    """Select one of the user's saved standard-model programs for a real diagnosis."""
+    """Select an owned saved program, including registered-model programs."""
     st.markdown('<div class="pi-title">保存したプログラムで診断する</div>', unsafe_allow_html=True)
     st.caption("使用するプログラムを選んで、ミニトマトの写真を診断しましょう。")
     rows, error = _my_programs()
     if error:
         st.warning(error)
         return
-    eligible = [r for r in rows if r.get("id") and r.get("model_source") == "standard"
-                and r.get("category") in ("全体", "葉", "実")
-                and r.get("model_identity") == "standard:" + str(r.get("category"))]
+    eligible = [r for r in rows if r.get("id") and r.get("category") in ("全体", "葉", "実")
+                and (r.get("model_identity") == "standard:" + str(r.get("category"))
+                     or (r.get("model_source") == "registered"
+                         and str(r.get("model_identity") or "").startswith("registered:")
+                         and str(r.get("model_registration_id") or "") ==
+                             str(r.get("model_identity") or "").split(":",1)[1]))]
     eligible.sort(key=lambda r: str(r.get("created_at") or ""), reverse=True)
     if not eligible:
-        st.info("診断に使用できる保存済みプログラムはまだありません。標準モデルのプログラムを改善して保存してください。")
+        st.info("診断に使用できる保存済みプログラムはまだありません。プログラムを改善して保存してください。")
         return
     options = {str(r["id"]): r for r in eligible}
     choice = st.selectbox(
         "診断で使用するプログラム",
         list(options),
         format_func=lambda k: str(options[k].get("name") or "名称未設定") + "（" +
-            str(options[k].get("category")) + "／" +
+            ("改善AI" if options[k].get("model_source")=="registered" else "標準AI") + "・" + str(options[k].get("category")) + "／" +
             _format_saved_datetime(options[k].get("created_at")) + "）",
         key="pi_diagnosis_saved_choice",
     )
@@ -523,7 +526,7 @@ def _show_diagnose_saved():
         st.session_state["page"] = "diagnosis_upload"
         st.session_state["force_scroll_top"] = True
         st.rerun()
-    st.caption("現在は標準AIモデル用の保存プログラムに対応しています。登録した改善AIモデルそのものを使う診断は未対応です。")
+    st.caption("登録済みの改善AIモデルも使用できます。分類名に対応するアドバイスを表示します。")
 
 
 def _format_saved_datetime(value):
@@ -592,6 +595,8 @@ def _show_saved():
                 st.rerun()
             if not is_open:
                 continue
+            import program_evaluation
+            program_evaluation.history_section(row_id)
             st.markdown("**保存したPythonプログラム**")
             st.code(str(row.get("code") or "# 保存したコードはありません"), language="python")
             mapping = row.get("advice_map") or {}
@@ -630,7 +635,7 @@ def _show_saved():
                 _nav(edit_mode)
                 st.rerun()
 
-
+            st.divider()
             with st.expander("このプログラムを削除する", expanded=False):
                 st.warning("削除したプログラムは元に戻せません。")
                 with st.form(key=f"pi_delete_form_{row_id}"):
