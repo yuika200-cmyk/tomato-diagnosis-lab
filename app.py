@@ -3828,85 +3828,51 @@ elif st.session_state.page == "model_improve":
         force_scroll_top()
         st.session_state.force_scroll_top = False
 
-    # モデル改善の入口：2カードのみ。診断・登録機能は変更しない。
     st.markdown("""
     <style>
-    .hub-title {font-size:clamp(25px,3vw,33px);font-weight:850;color:#173b2b;line-height:1.3;margin:6px 0 8px;}
-    .hub-sub {font-size:14px;color:#62766b;line-height:1.7;margin:0 0 18px;}
-    .hub-card-title {font-size:19px;font-weight:820;color:#1a4230;margin:0 0 9px;}
-    .hub-card-sub {font-size:13px;line-height:1.65;color:#65756c;min-height:65px;margin-bottom:8px;}
-    div[data-testid="stVerticalBlockBorderWrapper"]:has(.hub-card-title) {
-      border:1px solid #dce7df!important;border-radius:14px!important;background:#fff!important;
-      box-shadow:none!important;padding:12px!important;
-    }
-    .st-key-hub_original button,.st-key-hub_register button,.st-key-hub_public button {
-      background:#2f8f47!important;color:#fff!important;border:1px solid #2f8f47!important;
-      font-size:14px!important;border-radius:9px!important;min-height:44px!important;
-      box-shadow:none!important;
-    }
-    .st-key-hub_original button:hover,.st-key-hub_register button:hover,.st-key-hub_public button:hover {
-      background:#26793d!important;color:#fff!important;
-    }
-    .hub-tm-note {color:#65756c;font-size:13px;text-align:center;margin-top:15px;}
-    .hub-tm-link {color:#236d45!important;text-decoration:underline;text-underline-offset:3px;}
-    @media(max-width:650px){.hub-title{font-size:26px}.hub-card-sub{min-height:0}}
+      .model-unified-heading {font-size:clamp(25px,3vw,32px);font-weight:850;color:#173b2b;margin:5px 0 7px;}
+      .model-unified-caption {font-size:14px;color:#66796e;line-height:1.65;margin-bottom:14px;}
+      .model-unified-step {font-weight:800;font-size:17px;color:#173b2b;margin:6px 0 10px;}
+      .model-unified-note {font-size:13px;color:#63766b;line-height:1.65;}
+      div[data-testid="stMainBlockContainer"]:has(.model-unified-heading) .stTabs [data-baseweb="tab"] {font-size:15px;font-weight:700;}
     </style>
-    <div class="hub-title">AIモデルを改善する</div>
-    <div class="hub-sub">AIモデルの学習・改善と登録ができます。</div>
+    <div class="model-unified-heading">AIモデルを改善する</div>
+    <div class="model-unified-caption">モデルの改善・登録・編集用データの保存と公開設定を、ここでまとめて行えます。</div>
     """, unsafe_allow_html=True)
 
-    left, middle, right = st.columns(3, gap="medium")
-    with left:
-        with st.container(border=True):
-            st.markdown(
-                '<div class="hub-card-title">元のモデルを改良する</div>'
-                '<div class="hub-card-sub">株全体・葉・実のモデルを確認し、学習画像を追加して改善します。</div>',
-                unsafe_allow_html=True,
-            )
-            if st.button("元のモデルを見る", key="hub_original", use_container_width=True):
-                st.session_state.page = "training_gallery"
-                st.session_state.force_scroll_top = True
-                st.rerun()
-    with middle:
-        with st.container(border=True):
-            st.markdown(
-                '<div class="hub-card-title">自分のモデルを管理する</div>'
-                '<div class="hub-card-sub">改善モデルの登録と、自分が登録したモデルの公開設定・削除ができます。</div>',
-                unsafe_allow_html=True,
-            )
-            if st.button("モデルを登録・管理する", key="hub_register", use_container_width=True):
-                st.session_state.page = "model_registry"
-                st.session_state.force_scroll_top = True
-                st.rerun()
-    with right:
-        with st.container(border=True):
-            st.markdown(
-                '<div class="hub-card-title">公開モデルを見る</div>'
-                '<div class="hub-card-sub">ほかの利用者が公開したモデルを探して、比較診断に使用できます。</div>',
-                unsafe_allow_html=True,
-            )
-            if st.button("公開されているモデルを見る", key="hub_public", use_container_width=True):
-                st.session_state.page = "public_models"
-                st.session_state.force_scroll_top = True
-                st.rerun()
+    step_train, step_register, step_save = st.tabs([
+        "① AIモデルを改善する", "② 改善したモデルを登録する", "③ 編集用データを保存・公開する"
+    ])
+    with step_train:
+        st.markdown('<div class="model-unified-step">Teachable Machineでモデルを改善する</div>', unsafe_allow_html=True)
+        st.write("ミニトマトの学習画像を確認し、Teachable Machineで画像を追加してモデルを再学習します。")
+        if st.button("元のモデルと学習画像を見る", key="model_unified_gallery", use_container_width=True):
+            st.session_state.page = "training_gallery"
+            st.session_state.force_scroll_top = True
+            st.rerun()
+        st.link_button("Teachable Machineを開く", "https://teachablemachine.withgoogle.com/train/image", use_container_width=True)
+        st.caption("学習後は、モデルURLを取得して②へ進みます。編集用プロジェクトも残したいときは③で.tmファイルを保存します。")
 
-    st.markdown('<div style="height:10px"></div>', unsafe_allow_html=True)
-    if st.button("元のモデルと改善モデルを比較する", key="hub_registered_diagnosis", use_container_width=True):
-        st.session_state.page = "registered_model_diagnosis"
-        st.session_state.force_scroll_top = True
-        st.rerun()
+    with step_register:
+        # 既存のモデル登録・管理画面をそのまま利用。登録済みのモデルも表示する。
+        model_registry.show()
 
-    if st.button("編集できるAIモデルを共有・利用する", key="hub_project_share", use_container_width=True):
-        st.session_state.page = "model_project_share"
-        st.session_state.force_scroll_top = True
-        st.rerun()
+    with step_save:
+        # 編集用.tmの保存・公開許可・後からの取り消しを一つの画面に統合。
+        model_project_share.show(embedded=True)
 
-    st.markdown(
-        '<div class="hub-tm-note">新しくモデルを作成する場合：'
-        '<a class="hub-tm-link" href="https://teachablemachine.withgoogle.com/train/image" '
-        'target="_blank" rel="noopener noreferrer">Teachable Machineを開く ↗</a></div>',
-        unsafe_allow_html=True,
-    )
+    st.divider()
+    col_compare, col_public = st.columns(2, gap="small")
+    with col_compare:
+        if st.button("元のモデルと改善モデルを比較する", key="model_unified_compare", use_container_width=True):
+            st.session_state.page = "registered_model_diagnosis"
+            st.session_state.force_scroll_top = True
+            st.rerun()
+    with col_public:
+        if st.button("公開されたモデルを見る", key="model_unified_public", use_container_width=True):
+            st.session_state.page = "public_models"
+            st.session_state.force_scroll_top = True
+            st.rerun()
 
 elif st.session_state.page == "registered_model_diagnosis":
     # 古い registered_model_diagnosis.py が残っている場合に
@@ -3939,7 +3905,8 @@ elif st.session_state.page == "model_choice":
 # ⑦ AIモデル登録・一覧（既存診断機能とは独立）
 # =========================================================
 elif st.session_state.page == "model_project_share":
-    model_project_share.show()
+    st.session_state.page = "model_improve"
+    st.rerun()
 
 elif st.session_state.page == "model_registry":
     model_registry.show()
