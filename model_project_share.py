@@ -73,7 +73,7 @@ def _goto(page):
     st.rerun()
 
 
-def show():
+def show(embedded: bool = False):
     st.markdown('''<style>
     div[data-testid="stMainBlockContainer"]:has(.tm-sharing-header){max-width:970px!important}
     .tm-sharing-header{font-size:27px;font-weight:850;color:#173b2b;margin:3px 0 8px}
@@ -82,10 +82,13 @@ def show():
     .tm-sharing-name{font-size:17px;font-weight:800;color:#173b2b}
     .tm-sharing-date{font-size:13px;color:#64766c;margin-top:4px}
     [class*="st-key-tmshare"] button{border-radius:9px!important;font-size:14px!important;box-shadow:none!important}
-    </style>
-    <div class="tm-sharing-header">AIモデルの編集用データを共有する</div>
-    <div class="tm-sharing-caption">公開を許可した場合だけ、ほかの生徒が学習用データを取得し、自分のコピーとして再学習できます。</div>
-    ''', unsafe_allow_html=True)
+    </style>''', unsafe_allow_html=True)
+    if not embedded:
+        st.markdown(
+            '<div class="tm-sharing-header">AIモデルの編集用データを共有する</div>'
+            '<div class="tm-sharing-caption">公開を許可した場合だけ、ほかの生徒が学習用データを取得し、自分のコピーとして再学習できます。</div>',
+            unsafe_allow_html=True,
+        )
     try:
         db, user = history_cloud.client(), history_cloud.user()
     except Exception:
@@ -96,7 +99,7 @@ def show():
             _goto('account')
         return
     uid = str(user.id)
-    st.markdown('### ① 自分のモデルを保存する')
+    st.markdown('### 編集用プロジェクト（.tm）を保存する' if embedded else '### ① 自分のモデルを保存する')
     st.caption('Teachable Machineのメニューから「Download project as file」で.tmファイルを保存してください。')
     with st.form('tm_edit_project_upload', clear_on_submit=True):
         name = st.text_input('モデル名', max_chars=80, placeholder='例：葉の黄化を追加したモデル')
@@ -135,7 +138,7 @@ def show():
             st.error('保存できませんでした。Supabaseのテーブル・Storageバケット・権限を確認してください。')
 
     st.divider()
-    st.markdown('### ② 自分が保存したモデル')
+    st.markdown('### 自分が保存したモデル' if embedded else '### ② 自分が保存したモデル')
     try:
         mine, shared = _load(db, uid)
     except Exception:
@@ -198,7 +201,7 @@ def show():
                     st.rerun()
 
     st.divider()
-    st.markdown('### ③ ほかの人が編集を許可したモデル')
+    st.markdown('### 共有が許可されたモデル' if embedded else '### ③ ほかの人が編集を許可したモデル')
     st.caption('取得した.tmファイルをTeachable Machineで開き、自分のコピーとして編集・再学習してください。')
     if not shared:
         st.caption('現在共有されている編集用モデルはありません。')
@@ -217,5 +220,5 @@ def show():
                                    file_name=f'shared_{rid[:8]}.tm', mime='application/octet-stream',
                                    key=f'tmshare_download_shared_{rid}', use_container_width=True)
     st.caption('注意：公開した.tmファイルには学習用画像が含まれます。人物・個人情報を含む画像や、公開許可のない写真はアップロードしないでください。')
-    if st.button('← AIモデルの改善へ戻る', key='tmshare_back'):
+    if not embedded and st.button('← AIモデルの改善へ戻る', key='tmshare_back'):
         _goto('model_improve')
