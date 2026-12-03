@@ -12,6 +12,11 @@ from urllib.parse import urlsplit
 from urllib.request import urlopen
 import streamlit as st
 
+try:
+    from streamlit_ace import st_ace
+except ImportError:
+    st_ace = None
+
 GREEN = "#3D8162"
 
 # 現行 app.py の ADVICE_RULES にある分類名・文面を基にした教材用初期値。
@@ -146,6 +151,30 @@ def _styles():
 }
 .st-key-pi_color_preview pre, .st-key-pi_color_preview code {
     font-size: 16px !important; line-height: 1.7 !important;
+}
+/* ② Ace編集画面：余白・フォント・枠色を他ページと統一 */
+.st-key-pi_root .ace_editor {
+    border: 1px solid #B9D4C3 !important;
+    border-radius: 12px !important;
+    font-family: Consolas, 'Noto Sans Mono CJK JP', 'Yu Gothic', monospace !important;
+    line-height: 1.65 !important;
+}
+.st-key-pi_root .ace_gutter {
+    background: #F0F6F1 !important;
+    color: #66786C !important;
+}
+.st-key-pi_root .ace_gutter-active-line {background: #E4F1E7 !important;}
+.st-key-pi_root .ace_marker-layer .ace_active-line {background: #F3F9F4 !important;}
+.st-key-pi_root .ace_string {color: #28764B !important;}
+.st-key-pi_root .ace_keyword {color: #9751A1 !important;}
+.st-key-pi_root .ace_support.ace_function {color: #356DB0 !important;}
+.st-key-pi_root .ace_cursor {color: #3D8162 !important;}
+.st-key-pi_root button[kind="secondary"] {
+    background: #fff !important; color: #2B6B4E !important;
+    border: 1px solid #AFCDB9 !important; font-weight: 650 !important;
+}
+.st-key-pi_root button[kind="secondary"]:hover {
+    background: #F0F8F2 !important; border-color: #3D8162 !important;
 }
 /* テンプレート復元ボタンは主操作より目立ちすぎない白背景 */
 .st-key-pi_root button[kind="secondary"] {
@@ -433,27 +462,54 @@ def _show_conditions():
     variable = {"全体": "whole_result", "葉": "leaf_result", "実": "fruit_result"}[model]
     st.markdown('<div class="pi-step"><span class="pi-circle">2</span>プログラムを書き換えよう</div>', unsafe_allow_html=True)
     st.caption("最初から入っているPythonを自由に書き換えられます。条件の追加・変更、アドバイスの変更を試しましょう。")
+    # モデルごとの編集内容を別々に保持。再描画・切替時も途中の内容を維持する。
     editor_key = f"pi_free_code_{source}_{model}"
-    if editor_key not in st.session_state:
-        st.session_state[editor_key] = _condition_template(model)
-    title_col, reset_col = st.columns([3.5, 1.65], vertical_alignment="center")
+    epoch_key = f"pi_ace_epoch_{source}_{model}"
+    st.session_state.setdefault(editor_key, _condition_template(model))
+    st.session_state.setdefault(epoch_key, 0)
+
+    title_col, reset_col = st.columns([3.1, 2.0], vertical_alignment="center")
     with title_col:
         st.markdown("**Python ｜ 条件分岐（自由編集）**")
     with reset_col:
         if st.button("↺ 元のテンプレートに戻す", use_container_width=True,
                      key=f"pi_reset_condition_{source}_{model}"):
+            # Ace のキーを更新し、ウィジェット自身の編集状態も確実に初期化する。
             st.session_state[editor_key] = _condition_template(model)
+            st.session_state[epoch_key] += 1
             st.session_state.pop("pi_condition_comparison", None)
             st.rerun()
-    st.text_area(
-        "Pythonコード", key=editor_key, height=470, label_visibility="collapsed",
-        help="この枠の内容はすべて編集できます。元に戻すと、現在の編集内容は失われます。",
-    )
-    code = st.session_state[editor_key]
-    with st.container(key="pi_color_preview"):
-        st.markdown("**色分けして確認する**")
-        st.caption("編集内容をPythonの色分けで表示します。編集は上の枠で行ってください。")
-        st.code(code, language="python", line_numbers=True)
+
+    st.caption("コードを直接編集できます。左側に行番号を表示し、命令や文字列を色分けしています。")
+    if st_ace is not None:
+        code = st_ace(
+            value=st.session_state[editor_key],
+            language="python",
+            theme="chrome",
+            font_size=17,
+            tab_size=4,
+            show_gutter=True,
+            show_print_margin=False,
+            wrap=True,
+            auto_update=True,
+            min_lines=17,
+            max_lines=32,
+            key=f"pi_ace_{source}_{model}_{st.session_state[epoch_key]}",
+        )
+        # ACE は初回の空応答で None を返す場合がある。
+        if code is None:
+            code = st.session_state[editor_key]
+        else:
+            st.session_state[editor_key] = code
+    else:
+        st.warning("色分け付きエディタを利用するには requirements.txt に streamlit-ace>=0.1.1 を追加してください。")
+        code = st.text_area(
+            "Pythonコード", value=st.session_state[editor_key],
+            height=480, key=f"pi_fallback_{source}_{model}_{st.session_state[epoch_key]}",
+            label_visibility="collapsed",
+        )
+        st.session_state[editor_key] = code
+    st.caption("※『元のテンプレートに戻す』を押すと、このモデルの編集内容は初期状態に戻ります。")
     st.caption("学習用の模擬実行です。対応する構文は if / elif / else、== / !=、advice への文字列代入、print(advice) です。")
 
     st.markdown('<div class="pi-step"><span class="pi-circle">3</span>実行して比較しよう</div>', unsafe_allow_html=True)
