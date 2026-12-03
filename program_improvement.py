@@ -117,6 +117,23 @@ def _save_program(record, existing_id=None):
         raise ValueError("保存に失敗しました。SQL設定とログイン状態を確認してください。") from exc
 
 
+def _delete_program(row_id):
+    """本人の保存データ1件のみを削除。権限はSupabase RLSでも制限。"""
+    db, user = _db_user()
+    if db is None or user is None:
+        raise ValueError("削除するにはログインが必要です。")
+    try:
+        result = (db.table(SAVED_TABLE).delete()
+                  .eq("id", str(row_id))
+                  .eq("user_id", str(user.id)).execute())
+        if not result.data:
+            raise ValueError("削除できませんでした。自分の保存データか確認してください。")
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError("削除できませんでした。接続を確認してください。") from exc
+
+
 def _persist_section(mode, identity, category, labels, code, before_map, after_map):
     """ログイン中の本人専用に保存する。再編集時は選択中の保存版を更新。"""
     if not labels:
@@ -130,11 +147,12 @@ def _persist_section(mode, identity, category, labels, code, before_map, after_m
     if error:
         st.warning(error)
         return
+    # 別の改善方法で再編集する場合も、元の保存レコードを更新する。
     selected = next((r for r in saved if str(r.get("id")) == str(loaded_id)
-                     and r.get("model_identity") == identity and r.get("mode") == mode), None)
+                     and r.get("model_identity") == identity), None)
     st.markdown("**改善したプログラムを保存する**")
-    default_name = (str(selected.get("name") or "") if selected else
-                    f"{category}・{'内容' if mode == 'advice' else '仕組み'}の改善版")
+    # 新規保存時は空欄。再編集時は保存済みの名前を引き継ぐ。
+    default_name = str(selected.get("name") or "") if selected else ""
     name_key = f"pi_save_name_{mode}_{identity}_{loaded_id or 'new'}"
     name = st.text_input("プログラム名", value=default_name, max_chars=80, key=name_key)
     if st.button("💾 プログラムを保存する", type="primary", use_container_width=True,
@@ -161,8 +179,9 @@ def _persist_section(mode, identity, category, labels, code, before_map, after_m
 
 
 def _load_draft(identity, mode):
+    # 保存したプログラムは①/②いずれの方式でも再編集できる。
     rows, _ = _my_programs()
-    return [r for r in rows if r.get("model_identity") == identity and r.get("mode") == mode]
+    return [r for r in rows if r.get("model_identity") == identity]
 
 
 def _load_selector(identity, mode):
@@ -170,9 +189,14 @@ def _load_selector(identity, mode):
     if not rows:
         return None
     by_id = {str(r["id"]): r for r in rows}
+    current_key = f"pi_load_{identity}_{mode}"
+    if str(st.session_state.get(current_key, "")) not in by_id:
+        st.session_state[current_key] = ""
     choice = st.selectbox("保存した改善版を再編集", [""] + list(by_id),
-        format_func=lambda key: "新規に編集する" if not key else str(by_id[key].get("name") or "名称未設定"),
-        key=f"pi_load_{identity}_{mode}")
+        format_func=lambda key: ("新規に編集する" if not key else
+                                f"{by_id[key].get('name') or '名称未設定'}"
+                                f"（{'内容' if by_id[key].get('mode') == 'advice' else '仕組み'}）"),
+        key=current_key)
     return by_id.get(choice)
 
 
@@ -495,18 +519,26 @@ def _show_saved():
                     for label, advice in mapping.items():
                         st.markdown(f"**{html.escape(str(label))}**")
                         st.write(str(advice))
-            if st.button("このプログラムを再編集する", type="primary", use_container_width=True,
+            edit_mode_label = st.radio(
+                "再編集する方法を選ぼう",
+                ["① アドバイスの内容を改善する", "② アドバイスの仕組みを改善する"],
+                index=0 if row.get("mode") == "advice" else 1,
+                horizontal=True,
+                key=f"pi_saved_edit_mode_{row_id}",
+            )
+            if st.button("選んだ方法で再編集する", type="primary", use_container_width=True,
                          key=f"pi_edit_saved_{row_id}"):
-                edit_mode = str(row.get("mode"))
+                edit_mode = ("advice" if edit_mode_label.startswith("①") else "conditions")
                 edit_category = str(row.get("category"))
                 identity = str(row.get("model_identity"))
-                if edit_mode not in ("advice", "conditions") or edit_category not in ("全体", "葉", "実"):
+                if edit_category not in ("全体", "葉", "実"):
                     st.error("保存情報が不正なため再編集できません。")
                     return
                 if not (identity == f"standard:{edit_category}" or identity.startswith("registered:")):
                     st.error("モデルの登録情報が一致しません。")
                     return
                 is_registered = identity.startswith("registered:")
+                # 編集先のラジオとモデル選択を設定してからページを切り替える。
                 prefix = "pi_advice" if edit_mode == "advice" else "pi_condition"
                 st.session_state[f"{prefix}_source"] = "改善したモデル" if is_registered else "標準モデル"
                 st.session_state[f"{prefix}_category"] = edit_category
@@ -516,6 +548,27 @@ def _show_saved():
                 st.session_state[f"pi_load_{identity}_{edit_mode}"] = row_id
                 _nav(edit_mode)
                 st.rerun()
+
+            with st.expander("このプログラムを削除する", expanded=False):
+                st.warning("削除したプログラムは元に戻せません。")
+                with st.form(key=f"pi_delete_form_{row_id}"):
+                    confirmed = st.checkbox("このプログラムを削除することを確認しました")
+                    submitted = st.form_submit_button("削除を確定する")
+                if submitted:
+                    if not confirmed:
+                        st.warning("確認欄にチェックを入れてください。")
+                    else:
+                        try:
+                            _delete_program(row_id)
+                        except ValueError as exc:
+                            st.error(str(exc))
+                        else:
+                            st.session_state["pi_saved_expanded_id"] = ""
+                            for key in list(st.session_state.keys()):
+                                if key.startswith("pi_load_") and str(st.session_state[key]) == row_id:
+                                    st.session_state[key] = ""
+                            st.toast("プログラムを削除しました。")
+                            st.rerun()
 
 
 def _line(code):
