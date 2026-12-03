@@ -2675,10 +2675,9 @@ elif st.session_state.page == "combined_diagnosis_setup":
         st.session_state.force_scroll_top = False
     st.markdown("""<style>
        .combo-title{font-size:25px;font-weight:850;color:#173e2c;margin:5px 0 6px;}
-       .combo-help{color:#65776b;font-size:14px;line-height:1.65;margin-bottom:12px;}
        .combo-section{font-size:17px;font-weight:800;color:#234936;margin-top:8px;}
        </style><div class="combo-title">改善したアプリで診断する</div>
-       <div class="combo-help">AIモデルとアドバイスプログラムをそれぞれ選択し、同じ写真を標準版と比較します。</div>""",
+""",
        unsafe_allow_html=True)
     combo_user = history_cloud.user()
     if combo_user is None:
@@ -3992,6 +3991,29 @@ elif st.session_state.page == "model_improve":
       [class*="st-key-model_secondary_"] button span {color:#215B40 !important;opacity:1 !important;-webkit-text-fill-color:#215B40 !important;}
       [class*="st-key-model_secondary_"] button:hover p,
       [class*="st-key-model_secondary_"] button:hover span {color:#184B34 !important;-webkit-text-fill-color:#184B34 !important;}
+      /* 登録画面の緑ボタン：グローバルCSSによる文字色の上書きを防止 */
+      div[data-testid="stMainBlockContainer"]:has(.model-improve-marker) button[kind="primary"] p,
+      div[data-testid="stMainBlockContainer"]:has(.model-improve-marker) button[kind="primary"] span,
+      div[data-testid="stMainBlockContainer"]:has(.model-improve-marker) button[kind="primary"] {
+          color:#FFFFFF !important;
+          -webkit-text-fill-color:#FFFFFF !important;
+      }
+      div[data-testid="stMainBlockContainer"]:has(.model-improve-marker) button[kind="primary"]:disabled p,
+      div[data-testid="stMainBlockContainer"]:has(.model-improve-marker) button[kind="primary"]:disabled span {
+          color:#F1F5F2 !important;
+          -webkit-text-fill-color:#F1F5F2 !important;
+      }
+      /* 独自の戻るボタンは白背景・濃緑文字に固定 */
+      div[data-testid="stMainBlockContainer"] .st-key-model_secondary_back button,
+      div[data-testid="stMainBlockContainer"] .st-key-model_secondary_back button p,
+      div[data-testid="stMainBlockContainer"] .st-key-model_secondary_back button span {
+          background:#FFFFFF !important;
+          background-image:none !important;
+          color:#215B40 !important;
+          -webkit-text-fill-color:#215B40 !important;
+          box-shadow:none !important;
+      }
+
       /* .tm ファイル入力：写真アップロード用の全体CSSをこのページだけ補正 */
       div[data-testid="stMainBlockContainer"]:has(.model-improve-marker) [data-testid="stFileUploaderDropzone"]::before {content:"編集用データ（.tm）を選択してください" !important;font-size:14px !important;font-weight:700 !important;}
       div[data-testid="stMainBlockContainer"]:has(.model-improve-marker) [data-testid="stFileUploaderDropzone"]::after {content:".tm形式対応" !important;font-size:12px !important;}
@@ -4056,11 +4078,6 @@ elif st.session_state.page == "model_improve":
         else:
             st.session_state.model_improve_view = "choose"
             st.rerun()
-        st.write("")
-        with st.container(key="model_secondary_back"):
-            if st.button("← AIモデルの改善方法を選ぶ画面に戻る", use_container_width=True, key="model_return_to_menu"):
-                st.session_state.model_improve_view = "choose"
-                st.rerun()
 
 elif st.session_state.page == "registered_model_diagnosis":
     # 古い registered_model_diagnosis.py が残っている場合に
