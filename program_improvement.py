@@ -366,12 +366,15 @@ def _nav(page):
 
 
 def _return_to_choice():
-    """Return only within the program improvement workflow, not to app.py parent."""
-    if st.button("← 改善方法を選ぶ画面に戻る", key="pi_return_to_choice", type="secondary"):
-        st.session_state["pi_page"] = "choose"
-        st.session_state.pop("pi_comparison", None)
-        st.session_state.pop("pi_condition_comparison", None)
-        st.rerun()
+    """編集・保存一覧の末尾に一度だけ表示する戻る操作。"""
+    st.write("")
+    with st.container(key="pi_back"):
+        if st.button("← 改善方法を選ぶ画面に戻る", key="pi_return_to_choice",
+                     type="secondary", use_container_width=True):
+            st.session_state["pi_page"] = "choose"
+            st.session_state.pop("pi_comparison", None)
+            st.session_state.pop("pi_condition_comparison", None)
+            st.rerun()
 
 
 def _choose():
@@ -391,6 +394,80 @@ def _choose():
             if st.button("② 仕組みを改善する  ›", type="primary", use_container_width=True, key="pi_open_condition"):
                 _nav("conditions")
                 st.rerun()
+
+
+    st.write("")
+    if st.button("📁 保存したプログラムを見る", key="pi_open_saved",
+                 type="secondary", use_container_width=True):
+        _nav("saved")
+        st.rerun()
+
+
+def _show_saved():
+    """本人の保存版を確認し、同じ版の再編集画面につなぐ。"""
+    st.markdown('<div class="pi-title">保存したプログラム</div>', unsafe_allow_html=True)
+    rows, error = _my_programs()
+    if error:
+        st.warning(error)
+        return
+    if not rows:
+        st.info("保存したプログラムはまだありません。①または②でプログラムを改善し、保存してください。")
+        return
+
+    # Supabase側で本人のデータのみに制限。名前は本人が入力した表示名。
+    options = {str(r["id"]): r for r in rows if r.get("id")}
+    if not options:
+        st.info("保存したプログラムはまだありません。")
+        return
+    st.caption(f"保存済み：{len(options)}件")
+    chosen_id = st.selectbox(
+        "確認するプログラム", list(options),
+        format_func=lambda row_id: (
+            f"{options[row_id].get('name') or '名称未設定'}  ／ "
+            f"{options[row_id].get('category') or '種類未設定'}  ／ "
+            f"{'① 内容' if options[row_id].get('mode') == 'advice' else '② 仕組み'}"
+        ),
+        key="pi_saved_selected_id",
+    )
+    row = options[chosen_id]
+    with st.container(border=True):
+        st.markdown(f"**{html.escape(str(row.get('name') or '名称未設定'))}**")
+        st.caption(
+            f"モデル：{'改善モデル' if row.get('model_source') == 'registered' else '標準モデル'}"
+            f" ／ {row.get('category') or '不明'}"
+            f" ／ {'アドバイスの内容' if row.get('mode') == 'advice' else 'アドバイスの仕組み'}"
+        )
+        st.code(str(row.get("code") or "（保存したコードがありません）"), language="python")
+        with st.expander("保存したアドバイスを見る"):
+            mapping = row.get("advice_map") or {}
+            if isinstance(mapping, dict):
+                for label, advice in mapping.items():
+                    st.markdown(f"**{html.escape(str(label))}**")
+                    st.write(str(advice))
+            else:
+                st.info("アドバイスの情報はありません。")
+
+    if st.button("✏️ この保存版を再編集する", type="primary",
+                 use_container_width=True, key="pi_edit_saved"):
+        mode = str(row.get("mode"))
+        category = str(row.get("category"))
+        identity = str(row.get("model_identity"))
+        if mode not in ("advice", "conditions") or category not in ("全体", "葉", "実"):
+            st.error("保存情報が不正なため再編集できません。")
+            return
+        if not (identity == f"standard:{category}" or identity.startswith("registered:")):
+            st.error("モデルの登録情報が一致しません。")
+            return
+        is_registered = identity.startswith("registered:")
+        prefix = "pi_advice" if mode == "advice" else "pi_condition"
+        st.session_state[f"{prefix}_source"] = "改善したモデル" if is_registered else "標準モデル"
+        st.session_state[f"{prefix}_category"] = category
+        if is_registered:
+            selected_model_id = identity.split(":", 1)[1]
+            st.session_state["pi_registered_model_id" if mode == "advice" else "pi_cond_registered_id"] = selected_model_id
+        st.session_state[f"pi_load_{identity}_{mode}"] = chosen_id
+        _nav(mode)
+        st.rerun()
 
 
 def _line(code):
@@ -497,7 +574,6 @@ def _select_advice_model():
 
 def _show_advice():
     st.markdown('<div class="pi-title">アドバイスの内容を改善する</div>', unsafe_allow_html=True)
-    _return_to_choice()
     selected = _select_advice_model()
     if selected is None:
         return
@@ -632,7 +708,6 @@ def _validate_and_run_code(code, variable, test_value):
 def _show_conditions():
     """② 条件分岐は、初期コード入りの単一エディタで自由に編集する。"""
     st.markdown('<div class="pi-title">アドバイスの仕組みを改善する</div>', unsafe_allow_html=True)
-    _return_to_choice()
     st.markdown('<div class="pi-step"><span class="pi-circle">1</span>改善するモデルを選ぼう</div>', unsafe_allow_html=True)
     source = st.radio("使用するモデル", ["標準モデル", "改善したモデル"],
                       horizontal=True, key="pi_condition_source")
@@ -755,8 +830,12 @@ def show():
             _show_advice()
         elif page == "conditions":
             _show_conditions()
+        elif page == "saved":
+            _show_saved()
         else:
             _choose()
+        if page in ("advice", "conditions", "saved"):
+            _return_to_choice()
 
 
 if __name__ == "__main__":
