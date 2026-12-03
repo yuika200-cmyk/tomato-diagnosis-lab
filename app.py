@@ -25,7 +25,6 @@ import model_registry
 import registered_model_diagnosis
 import program_improvement
 import registered_inference
-import program_evaluation
 import model_project_share
 import training_gallery
 import bulk_classifier
@@ -3457,15 +3456,6 @@ elif st.session_state.page == "diagnosis_result":
             f'<div class="result-v2-advice-content">{escape(active_advice)}</div>'
             '<div class="result-v2-note">ⓘ AIの診断結果は参考情報です。実際の作物の状態や栽培記録も確認してください。</div>'
             '</div>', unsafe_allow_html=True,
-        )
-
-    evaluated_program = st.session_state.get("diagnosis_used_program")
-    if evaluated_program and used_program_name and standard_advice is not None:
-        program_evaluation.evaluation_form(
-            evaluated_program,
-            st.session_state.get("diagnosis_baseline_label", ""),
-            st.session_state.get("diagnosis_improved_label", ""),
-            str(standard_advice), active_advice,
         )
 
     st.markdown('<div class="result-v2-memo-title">📝 観察メモ</div>', unsafe_allow_html=True)
