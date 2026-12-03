@@ -5,6 +5,8 @@ app.py から program_improvement.show() で呼び出します。
 """
 
 import html
+import uuid
+from datetime import datetime, timezone
 import ast
 import json
 import re
@@ -61,6 +63,138 @@ OPTIONS = {
     "日当たり": ["1日3時間以下", "1日8時間程度"],
     "追加条件なし": ["常に"],
 }
+
+
+# 保存済み改善プログラムの管理。Supabase の RLS がユーザーごとの権限を保証します。
+SAVED_TABLE = "program_improvements"
+
+
+def _db_user():
+    try:
+        import history_cloud
+        return history_cloud.client(), history_cloud.user()
+    except Exception:
+        return None, None
+
+
+def _my_programs(category=None):
+    db, user = _db_user()
+    if user is None or db is None:
+        return [], "保存・読込にはログインが必要です。"
+    try:
+        q = (db.table(SAVED_TABLE)
+             .select("id,name,model_identity,model_source,category,model_registration_id,mode,code,advice_map,labels,created_at,updated_at")
+             .eq("user_id", str(user.id)))
+        if category is not None:
+            q = q.eq("category", category)
+        return q.order("updated_at", desc=True).limit(100).execute().data or [], None
+    except Exception:
+        return [], "改善プログラムを読み込めません。データベースの設定と接続を確認してください。"
+
+
+def _save_program(record, existing_id=None):
+    db, user = _db_user()
+    if user is None or db is None:
+        raise ValueError("保存するにはログインが必要です。")
+    payload = dict(record)
+    payload["user_id"] = str(user.id)
+    payload["updated_at"] = datetime.now(timezone.utc).isoformat()
+    try:
+        if existing_id:
+            result = (db.table(SAVED_TABLE).update(payload).eq("id", str(existing_id))
+                      .eq("user_id", str(user.id)).execute())
+            rows = result.data or []
+            if not rows:
+                raise ValueError("更新できませんでした。自分の保存データか確認してください。")
+        else:
+            rows = (db.table(SAVED_TABLE).insert(payload).execute()).data or []
+            if not rows:
+                raise ValueError("保存できませんでした。")
+        return rows[0]
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError("保存に失敗しました。SQL設定とログイン状態を確認してください。") from exc
+
+
+def _persist_section(mode, identity, category, labels, code, before_map, after_map):
+    """比較後に使う共通の保存UI。利用者固有の保存版として登録。"""
+    if not labels:
+        return
+    db, user = _db_user()
+    if user is None:
+        st.info("改善版を保存するにはログインしてください。")
+        return
+    saved, error = _my_programs(category)
+    if error:
+        st.warning(error)
+        return
+    matches = [r for r in saved if r.get("model_identity") == identity and r.get("mode") == mode]
+    options = ["新しい改善版として保存"] + [str(r["id"]) for r in matches]
+    names = {str(r["id"]): str(r.get("name") or "名称未設定") for r in matches}
+    st.markdown("**改善したプログラムを保存する**")
+    save_as = st.selectbox("保存方法", options,
+        format_func=lambda v: names.get(v, v), key=f"pi_save_choice_{mode}_{identity}")
+    default_name = f"{category}・{'内容' if mode == 'advice' else '仕組み'}の改善版"
+    name = st.text_input("保存する名前", value=default_name, max_chars=80,
+                         key=f"pi_save_name_{mode}_{identity}")
+    if st.button("💾 改善したプログラムを保存", type="primary", use_container_width=True,
+                 key=f"pi_save_btn_{mode}_{identity}"):
+        if not name.strip():
+            st.error("保存する名前を入力してください。")
+            return
+        model_registration_id = identity.split(":", 1)[1] if identity.startswith("registered:") else None
+        record = {
+            "name": name.strip(), "model_identity": identity,
+            "model_source": "registered" if model_registration_id else "standard",
+            "model_registration_id": model_registration_id,
+            "category": category, "mode": mode,
+            "code": code, "advice_map": after_map,
+            "labels": list(labels),
+        }
+        try:
+            saved_row = _save_program(record, None if save_as == options[0] else save_as)
+        except ValueError as exc:
+            st.error(str(exc))
+        else:
+            st.success("保存しました！『保存した改善版』から再編集できます。")
+            st.session_state["pi_recent_saved"] = saved_row.get("id")
+
+
+def _load_draft(identity, mode):
+    rows, _ = _my_programs()
+    return [r for r in rows if r.get("model_identity") == identity and r.get("mode") == mode]
+
+
+def _load_selector(identity, mode):
+    rows = _load_draft(identity, mode)
+    if not rows:
+        return None
+    by_id = {str(r["id"]): r for r in rows}
+    choice = st.selectbox("保存した改善版を再編集", [""] + list(by_id),
+        format_func=lambda key: "新規に編集する" if not key else str(by_id[key].get("name") or "名称未設定"),
+        key=f"pi_load_{identity}_{mode}")
+    return by_id.get(choice)
+
+
+def get_saved_programs_for_diagnosis(category=None):
+    """app.py が使う公開API：ログイン中ユーザーの保存版のみ返す。"""
+    return _my_programs(category)[0]
+
+
+def advice_from_saved_program(row, diagnosis_label):
+    """保存された設定からアドバイスを決定。任意のPythonコードは実行しない。"""
+    label = str(diagnosis_label or "")
+    if row.get("mode") == "advice":
+        mapping = row.get("advice_map") or {}
+        if not isinstance(mapping, dict):
+            raise ValueError("保存内容が不正です。")
+        return str(mapping.get(label, "診断結果に対応するアドバイスが未設定です。"))
+    cat = row.get("category")
+    variable = {"全体": "whole_result", "葉": "leaf_result", "実": "fruit_result"}.get(cat)
+    if not variable:
+        raise ValueError("モデルの種類が不正です。")
+    return _validate_and_run_code(str(row.get("code") or ""), variable, label)
 
 
 def _styles():
@@ -359,6 +493,7 @@ def _show_advice():
         return
     identity, category, labels, defaults = selected
     variable = {"全体": "whole_result", "葉": "leaf_result", "実": "fruit_result"}[category]
+    loaded = _load_selector(identity, "advice")
     st.markdown('<div class="pi-step"><span class="pi-circle">2</span>プログラムを書き換えよう</div>', unsafe_allow_html=True)
     st.caption("選んだモデルの分類をすべて表示します。緑の枠内の文章だけ変更できます。")
     # 登録モデルIDをキーに含め、異なるモデル間で変更内容が混ざるのを防ぐ。
@@ -372,9 +507,11 @@ def _show_advice():
             with a:
                 _line('    advice = "')
             with b:
+                existing_map = loaded.get("advice_map") or {} if loaded else {}
+                initial = existing_map.get(label, defaults[label])
                 edits[label] = st.text_input(
-                    f"{label} のアドバイス", value=defaults[label], label_visibility="collapsed",
-                    key=f"pi_edit_v2_{identity}_{i}",
+                    f"{label} のアドバイス", value=initial, label_visibility="collapsed",
+                    key=f"pi_edit_v3_{identity}_{loaded.get('id') if loaded else 'new'}_{i}",
                 )
         _line('else:')
         _line('    advice = "診断結果に対応するアドバイスが未設定です。"')
@@ -391,10 +528,10 @@ def _show_advice():
         if not all(value.strip() for value in edits.values()):
             st.error("空欄のアドバイスがあります。文章を入力してください。")
         else:
-            st.session_state["pi_comparison"] = (identity, test_label, defaults[test_label], edits[test_label])
+            st.session_state["pi_comparison"] = (identity, test_label, defaults[test_label], edits[test_label], dict(edits))
     result = st.session_state.get("pi_comparison")
-    if result and result[:2] == (identity, test_label):
-        _, _, before, after = result
+    if result and result[:2] == (identity, test_label) and len(result) == 5 and result[4] == edits:
+        _, _, before, after, _ = result
         left, right = st.columns(2)
         with left:
             with st.container(border=True):
@@ -404,7 +541,9 @@ def _show_advice():
             with st.container(border=True):
                 st.markdown("**変更後**")
                 st.write(after)
-        st.caption("この比較は学習用の模擬実行です。変更はこの画面の操作中のみ保持され、本番のAI診断やほかの利用者には反映されません。")
+        st.caption("変更内容を保存すると、本人の診断で使用する改善版として選べます。")
+        _persist_section("advice", identity, category, labels,
+                         _format_code(variable, labels, edits), defaults, edits)
 
 
 def _condition_template(model):
@@ -488,17 +627,40 @@ def _show_conditions():
                       horizontal=True, key="pi_condition_source")
     model = st.radio("モデルの種類", ["全体", "葉", "実"],
                      horizontal=True, key="pi_condition_category")
+    identity = "standard:" + model
+    defaults = ADVICE[model]
     if source == "改善したモデル":
-        st.info("改善モデルの登録データとは未接続です。現在は標準モデルの分類を使った学習用の編集です。")
-
-    labels = list(ADVICE[model])
+        models, error = _registered_models(model)
+        if error:
+            st.warning(error)
+            return
+        if not models:
+            st.info("この種類の登録モデルがありません。先にモデルを登録してください。")
+            return
+        by_id = {str(item["id"]): item for item in models}
+        selected_id = st.selectbox("登録済みの改善モデル", list(by_id),
+            format_func=lambda mid: str(by_id[mid].get("name") or "名称未設定"),
+            key="pi_cond_registered_id")
+        if not selected_id:
+            return
+        try:
+            labels = _registered_labels(by_id[selected_id].get("model_url"))
+        except ValueError as exc:
+            st.error(str(exc))
+            return
+        identity = "registered:" + selected_id
+        defaults = {label: ADVICE[model].get(label, "栽培状況を確認しましょう。") for label in labels}
+    else:
+        labels = list(ADVICE[model])
     variable = {"全体": "whole_result", "葉": "leaf_result", "実": "fruit_result"}[model]
     st.markdown('<div class="pi-step"><span class="pi-circle">2</span>プログラムを書き換えよう</div>', unsafe_allow_html=True)
     st.caption("条件とアドバイスを編集できます。")
     # モデルごとの編集内容を別々に保持。再描画・切替時も途中の内容を維持する。
-    editor_key = f"pi_free_code_{source}_{model}"
-    epoch_key = f"pi_ace_epoch_{source}_{model}"
-    st.session_state.setdefault(editor_key, _condition_template(model))
+    loaded = _load_selector(identity, "conditions")
+    editor_key = f"pi_free_code_{identity}_{loaded.get('id') if loaded else 'new'}"
+    epoch_key = f"pi_ace_epoch_{identity}_{loaded.get('id') if loaded else 'new'}"
+    initial_code = (str(loaded.get("code") or "") if loaded else _format_code(variable, labels, defaults))
+    st.session_state.setdefault(editor_key, initial_code)
     st.session_state.setdefault(epoch_key, 0)
 
     # コードの長さに合わせて高さを調整し、巨大な空白を作らない。
@@ -509,8 +671,8 @@ def _show_conditions():
             st.markdown("**Pythonコードを編集**")
         with reset_col:
             if st.button("↺ 初期状態に戻す", use_container_width=False,
-                         key=f"pi_reset_condition_{source}_{model}"):
-                st.session_state[editor_key] = _condition_template(model)
+                         key=f"pi_reset_condition_{identity}_{loaded.get('id') if loaded else 'new'}"):
+                st.session_state[editor_key] = initial_code
                 st.session_state[epoch_key] += 1
                 st.session_state.pop("pi_condition_comparison", None)
                 st.rerun()
@@ -529,7 +691,7 @@ def _show_conditions():
                 auto_update=True,
                 min_lines=11,
                 max_lines=18,
-                key=f"pi_ace_{source}_{model}_{st.session_state[epoch_key]}",
+                key=f"pi_ace_{identity}_{loaded.get('id') if loaded else 'new'}_{st.session_state[epoch_key]}",
             )
             if code is None:
                 code = st.session_state[editor_key]
@@ -539,13 +701,13 @@ def _show_conditions():
             st.warning("色分け付きエディタを利用するには requirements.txt に streamlit-ace>=0.1.1 を追加してください。")
             code = st.text_area(
                 "Pythonコード", value=st.session_state[editor_key],
-                height=275, key=f"pi_fallback_{source}_{model}_{st.session_state[epoch_key]}",
+                height=275, key=f"pi_fallback_{identity}_{loaded.get('id') if loaded else 'new'}_{st.session_state[epoch_key]}",
                 label_visibility="collapsed",
             )
             st.session_state[editor_key] = code
 
     st.markdown('<div class="pi-step"><span class="pi-circle">3</span>実行して比較しよう</div>', unsafe_allow_html=True)
-    test_label = st.selectbox("試す診断結果", labels, key=f"pi_cond_test_{source}_{model}")
+    test_label = st.selectbox("試す診断結果", labels, key=f"pi_cond_test_{identity}")
     if st.button("▶ プログラムを実行する", type="primary", use_container_width=True,
                  key="pi_execute_condition"):
         try:
@@ -555,9 +717,9 @@ def _show_conditions():
             st.error(str(error))
         else:
             st.session_state["pi_condition_comparison"] = (
-                source, model, test_label, code, ADVICE[model][test_label], result)
+                identity, model, test_label, code, defaults[test_label], result)
     data = st.session_state.get("pi_condition_comparison")
-    if data and data[:4] == (source, model, test_label, code):
+    if data and data[:4] == (identity, model, test_label, code):
         before, after = data[4], data[5]
         left, right = st.columns(2)
         with left:
@@ -568,7 +730,9 @@ def _show_conditions():
             with st.container(border=True):
                 st.markdown("**変更後**")
                 st.write(after)
-        st.caption("安全な範囲で条件分岐を再現した模擬実行です。他の利用者や本体アプリには反映しません。")
+        st.caption("保存すると、本人の診断でこの改善版を選択できるようになります。")
+        after_map = {label: _validate_and_run_code(code, variable, label) for label in labels}
+        _persist_section("conditions", identity, model, labels, code, defaults, after_map)
 
 
 def show():
