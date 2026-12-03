@@ -76,8 +76,9 @@ def _goto(page):
 def show(embedded: bool = False):
     st.markdown('''<style>
     div[data-testid="stMainBlockContainer"]:has(.tm-sharing-header){max-width:970px!important}
-    .tm-sharing-header{font-size:27px;font-weight:850;color:#173b2b;margin:3px 0 8px}
-    .tm-sharing-caption{font-size:14px;color:#64766c;margin-bottom:17px}
+    .tm-sharing-header{font-size:24px;font-weight:850;color:#173b2b;margin:3px 0 8px}
+    .tm-sharing-section-title{font-size:19px;font-weight:800;color:#173b2b;margin:10px 0 8px;line-height:1.5}
+    .tm-sharing-caption{font-size:13px;color:#64766c;margin-bottom:17px}
     .tm-sharing-card{border:1px solid #dce9df;border-radius:12px;background:#fff;padding:13px 16px}
     .tm-sharing-name{font-size:17px;font-weight:800;color:#173b2b}
     .tm-sharing-date{font-size:13px;color:#64766c;margin-top:4px}
@@ -99,12 +100,12 @@ def show(embedded: bool = False):
             _goto('account')
         return
     uid = str(user.id)
-    st.markdown('### 編集用プロジェクト（.tm）を保存する' if embedded else '### ① 自分のモデルを保存する')
+    st.markdown('<div class="tm-sharing-section-title">' + ('編集用プロジェクト（.tm）を保存する' if embedded else '① 自分のモデルを保存する') + '</div>', unsafe_allow_html=True)
     st.caption('Teachable Machineのメニューから「Download project as file」で.tmファイルを保存してください。')
     with st.form('tm_edit_project_upload', clear_on_submit=True):
         name = st.text_input('モデル名', max_chars=80, placeholder='例：葉の黄化を追加したモデル')
         model_type = st.selectbox('種類', ['株全体', '葉', '実'])
-        project = st.file_uploader('編集用プロジェクト（.tm）', type=['tm'])
+        project = st.file_uploader('編集用データ（.tm）', type=['tm'])
         permission = st.radio('ほかの人による編集用データの利用', ['許可しない（本人のみ）', '許可する（ほかの生徒もコピーして編集できる）'], horizontal=False)
         submitted = st.form_submit_button('編集用データを保存する', type='primary', use_container_width=True)
     if submitted:
