@@ -1,7 +1,7 @@
 """AI生育診断アプリ：生徒用プログラム改善画面。
 
 app.py から program_improvement.show() で呼び出します。
-学習用の模擬実行で、本番の診断・保存データには影響しません。
+学習用の模擬実行と利用者別の改善プログラム保存に対応します。
 """
 
 import html
@@ -365,6 +365,15 @@ def _nav(page):
     st.session_state["pi_page"] = page
 
 
+def _return_to_choice():
+    """Return only within the program improvement workflow, not to app.py parent."""
+    if st.button("← 改善方法を選ぶ画面に戻る", key="pi_return_to_choice", type="secondary"):
+        st.session_state["pi_page"] = "choose"
+        st.session_state.pop("pi_comparison", None)
+        st.session_state.pop("pi_condition_comparison", None)
+        st.rerun()
+
+
 def _choose():
     st.markdown('<div class="pi-title">プログラムを改善しよう</div>', unsafe_allow_html=True)
     left, right = st.columns(2, gap="medium")
@@ -488,6 +497,7 @@ def _select_advice_model():
 
 def _show_advice():
     st.markdown('<div class="pi-title">アドバイスの内容を改善する</div>', unsafe_allow_html=True)
+    _return_to_choice()
     selected = _select_advice_model()
     if selected is None:
         return
@@ -622,6 +632,7 @@ def _validate_and_run_code(code, variable, test_value):
 def _show_conditions():
     """② 条件分岐は、初期コード入りの単一エディタで自由に編集する。"""
     st.markdown('<div class="pi-title">アドバイスの仕組みを改善する</div>', unsafe_allow_html=True)
+    _return_to_choice()
     st.markdown('<div class="pi-step"><span class="pi-circle">1</span>改善するモデルを選ぼう</div>', unsafe_allow_html=True)
     source = st.radio("使用するモデル", ["標準モデル", "改善したモデル"],
                       horizontal=True, key="pi_condition_source")
