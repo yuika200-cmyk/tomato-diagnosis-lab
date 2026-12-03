@@ -154,27 +154,27 @@ def _styles():
 }
 /* エディタ周りを他のカードと統一（Ace自体はiframeのため外枠に適用） */
 .st-key-pi_ace_card {
-    background: #F7FAF7 !important;
-    border: 1px solid #DCE9E0 !important;
+    background: #FFFFFF !important;
+    border: 1px solid #DFE8E1 !important;
     border-radius: 12px !important;
-    padding: .75rem .9rem .55rem !important;
+    padding: .72rem .85rem .8rem !important;
     box-shadow: none !important;
 }
 .st-key-pi_ace_card [data-testid="stVerticalBlock"] {
-    gap: .45rem !important;
+    gap: .32rem !important;
 }
 .st-key-pi_ace_card iframe {
     display: block !important;
     width: 100% !important;
-    border: 1px solid #C4D9CB !important;
-    border-radius: 8px !important;
+    border: 1px solid #E3EBE5 !important;
+    border-radius: 7px !important;
     background: #FFFFFF !important;
     box-shadow: none !important;
 }
 .st-key-pi_ace_card button[kind="secondary"] {
     background: #FFFFFF !important;
-    color: #2B6B4E !important;
-    border: 1px solid #B7D1C0 !important;
+    color: #3D8162 !important;
+    border: 1px solid #C5D7CA !important;
 }
 /* 復元ボタンは控えめな小さい操作にする */
 .st-key-pi_root [class*="st-key-pi_reset_condition_"] button {
@@ -229,14 +229,6 @@ def _styles():
 
 def _nav(page):
     st.session_state["pi_page"] = page
-
-
-def _back():
-    """編集画面に共通する、前の選択画面へ戻るボタン。"""
-    st.write("")
-    if st.button("← 1ページ前に戻る", key="pi_back", use_container_width=True):
-        _nav("choose")
-        st.rerun()
 
 
 def _choose():
@@ -502,7 +494,7 @@ def _show_conditions():
     labels = list(ADVICE[model])
     variable = {"全体": "whole_result", "葉": "leaf_result", "実": "fruit_result"}[model]
     st.markdown('<div class="pi-step"><span class="pi-circle">2</span>プログラムを書き換えよう</div>', unsafe_allow_html=True)
-    st.caption("条件やアドバイスを書き換えてみましょう。")
+    st.caption("条件とアドバイスを編集できます。")
     # モデルごとの編集内容を別々に保持。再描画・切替時も途中の内容を維持する。
     editor_key = f"pi_free_code_{source}_{model}"
     epoch_key = f"pi_ace_epoch_{source}_{model}"
@@ -512,11 +504,11 @@ def _show_conditions():
     # コードの長さに合わせて高さを調整し、巨大な空白を作らない。
     # タイトル・復元ボタン・エディタを一つの枠に収める。
     with st.container(border=True, key="pi_ace_card"):
-        title_col, reset_col = st.columns([5.4, 1.7], vertical_alignment="center")
+        title_col, reset_col = st.columns([6.4, 1.5], vertical_alignment="center")
         with title_col:
-            st.markdown("**Python ｜ 条件分岐（自由編集）**")
+            st.markdown("**Pythonコードを編集**")
         with reset_col:
-            if st.button("↺ 初期状態に戻す", use_container_width=True,
+            if st.button("↺ 初期状態に戻す", use_container_width=False,
                          key=f"pi_reset_condition_{source}_{model}"):
                 st.session_state[editor_key] = _condition_template(model)
                 st.session_state[epoch_key] += 1
@@ -535,8 +527,8 @@ def _show_conditions():
                 show_print_margin=False,
                 wrap=True,
                 auto_update=True,
-                min_lines=9,
-                max_lines=20,
+                min_lines=11,
+                max_lines=18,
                 key=f"pi_ace_{source}_{model}_{st.session_state[epoch_key]}",
             )
             if code is None:
