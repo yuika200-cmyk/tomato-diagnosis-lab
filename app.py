@@ -3820,11 +3820,34 @@ elif st.session_state.page == "model_improve":
 
     st.markdown("""
     <style>
-      .model-unified-heading {font-size:clamp(25px,3vw,32px);font-weight:850;color:#173b2b;margin:5px 0 7px;}
+      .model-unified-heading {font-size:clamp(23px,2.6vw,27px);font-weight:850;color:#173b2b;margin:5px 0 7px;}
       .model-unified-caption {font-size:14px;color:#66796e;line-height:1.65;margin-bottom:14px;}
-      .model-unified-step {font-weight:800;font-size:17px;color:#173b2b;margin:6px 0 10px;}
+      .model-unified-step {font-weight:800;font-size:16px;color:#173b2b;margin:6px 0 10px;}
       .model-unified-note {font-size:13px;color:#63766b;line-height:1.65;}
-      div[data-testid="stMainBlockContainer"]:has(.model-unified-heading) .stTabs [data-baseweb="tab"] {font-size:15px;font-weight:700;}
+      div[data-testid="stMainBlockContainer"]:has(.model-unified-heading) .stTabs [data-baseweb="tab"] {font-size:14px;font-weight:700;}
+      /* .tm ファイル入力：植物写真用の共通CSSをここだけ上書き */
+      div[data-testid="stMainBlockContainer"]:has(.model-unified-heading)
+        [data-testid="stFileUploaderDropzone"]::before {
+          content: "編集用データ（.tm）を選択してください" !important;
+          font-size:14px !important;
+          font-weight:700 !important;
+      }
+      div[data-testid="stMainBlockContainer"]:has(.model-unified-heading)
+        [data-testid="stFileUploaderDropzone"]::after {
+          content: ".tm形式対応" !important;
+          font-size:12px !important;
+      }
+      div[data-testid="stMainBlockContainer"]:has(.model-unified-heading)
+        [data-testid="stFileUploader"] button::after {
+          content: "ファイルを選択" !important;
+          font-size:14px !important;
+      }
+      div[data-testid="stMainBlockContainer"]:has(.model-unified-heading)
+        [data-testid="stFileUploaderDropzone"] {
+          min-height:112px !important;
+          padding:16px !important;
+      }
+
     </style>
     <div class="model-unified-heading">AIモデルを改善する</div>
     <div class="model-unified-caption">モデルの改善・登録・編集用データの保存と公開設定を、ここでまとめて行えます。</div>
