@@ -440,7 +440,7 @@ def _choose():
 
     st.write("")
     if st.button("📁 保存したプログラムを見る", key="pi_open_saved",
-                 type="secondary", use_container_width=True):
+                 type="primary", use_container_width=True):
         _nav("saved")
         st.rerun()
 
@@ -548,6 +548,18 @@ def _show_saved():
                 st.session_state[f"pi_load_{identity}_{edit_mode}"] = row_id
                 _nav(edit_mode)
                 st.rerun()
+
+            st.divider()
+            if row.get("model_source") == "standard" and row.get("model_identity") == f"standard:{category}":
+                if st.button("🌱 このプログラムを使って診断する", type="primary",
+                             use_container_width=True, key=f"pi_diagnose_saved_{row_id}"):
+                    # ID だけ保持し、診断時にログイン済みの本人の DB から再取得する。
+                    st.session_state["diagnosis_program_id"] = row_id
+                    st.session_state["page"] = "diagnosis_upload"
+                    st.session_state["force_scroll_top"] = True
+                    st.rerun()
+            else:
+                st.caption("このプログラムは登録済みAIモデル用です。モデル自体を使う診断への接続は今後対応します。")
 
             with st.expander("このプログラムを削除する", expanded=False):
                 st.warning("削除したプログラムは元に戻せません。")

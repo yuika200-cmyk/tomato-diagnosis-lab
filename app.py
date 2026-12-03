@@ -2932,6 +2932,28 @@ elif st.session_state.page == "diagnosis_upload":
     if missing_models:
         st.error("AI診断用の学習済みモデルが未配置です。管理者にお問い合わせください。写真や記録は送信されません。")
 
+    # 保存一覧で選んだ本人の改善版のみ有効。画面表示のたびにDBで所有者確認する。
+    selected_program = None
+    selected_program_id = st.session_state.get("diagnosis_program_id")
+    if selected_program_id:
+        own_programs = program_improvement.get_saved_programs_for_diagnosis()
+        selected_program = next(
+            (row for row in own_programs
+             if str(row.get("id")) == str(selected_program_id)
+             and row.get("model_source") == "standard"
+             and row.get("model_identity") == "standard:" + str(row.get("category"))),
+            None,
+        )
+        if selected_program:
+            st.info("使用する改善プログラム：" + str(selected_program.get("name") or "名称未設定")
+                    + "（" + str(selected_program.get("category")) + "モデル）")
+            if st.button("標準のアドバイスに戻す", key="diagnosis_clear_saved_program"):
+                st.session_state.pop("diagnosis_program_id", None)
+                st.rerun()
+        else:
+            st.warning("保存した改善プログラムを読み込めませんでした。標準のアドバイスで診断します。")
+            st.session_state.pop("diagnosis_program_id", None)
+
     if st.button("診断する", use_container_width=True, disabled=bool(missing_models)):
         if whole_file is None:
             st.warning("全体写真を1枚アップロードしてください。")
@@ -2955,6 +2977,39 @@ elif st.session_state.page == "diagnosis_upload":
                     )
                 else:
                     progress_value, harvest_basis = None, "今回の写真に実が写っていないため、算出していません。"
+                # 選択した改善プログラムのアドバイスだけ差し替える。
+                # AIの判定モデル自体は標準のままで、他のモデルのアドバイスは維持する。
+                diagnosis_advice = model_advice(predictions)
+                if selected_program is not None:
+                    try:
+                        chosen_category = str(selected_program["category"])
+                        chosen_key = {"全体": "whole", "葉": "leaf", "実": "fruit"}[chosen_category]
+                        candidates = []
+                        for order, key in enumerate(("whole", "leaf", "fruit")):
+                            if key not in predictions:
+                                continue
+                            label = _normalize_advice_label(key, predictions[key].get("label", ""))
+                            standard_entry = ADVICE_RULES[key].get(label)
+                            if key == chosen_key:
+                                sentence = program_improvement.advice_from_saved_program(selected_program, label)
+                                priority = standard_entry[1] if standard_entry else 1
+                            elif standard_entry is not None:
+                                sentence, priority = standard_entry
+                            else:
+                                continue
+                            if sentence:
+                                candidates.append((priority, order, sentence))
+                        candidates.sort(key=lambda item: (-item[0], item[1]))
+                        unique = []
+                        for _, _, sentence in candidates:
+                            if sentence not in unique:
+                                unique.append(sentence)
+                            if len(unique) == 2:
+                                break
+                        diagnosis_advice = " ".join(unique) if unique else "アドバイスがありません。"
+                    except (ValueError, KeyError, TypeError) as exc:
+                        st.error("保存したプログラムを診断に適用できませんでした：" + str(exc))
+                        st.stop()
                 record = {
                     "plant_type": plant_type,
                     "days_grown": days_grown,
@@ -2967,7 +3022,7 @@ elif st.session_state.page == "diagnosis_upload":
                     "first_fruit_date": first_fruit_date.isoformat() if first_fruit_date else "",
                     "harvest_basis": harvest_basis,
                     "model_observation": model_signs(predictions),
-                    "model_advice": model_advice(predictions),
+                    "model_advice": diagnosis_advice,
                 }
                 for key in MODEL_NAMES:
                     if key in predictions:
@@ -2992,6 +3047,9 @@ elif st.session_state.page == "diagnosis_upload":
                     buffer = io.BytesIO()
                     picture.save(buffer, format="JPEG", quality=83)
                     st.session_state.diagnosis_photo_bytes = buffer.getvalue()
+                st.session_state.diagnosis_used_program_name = (
+                    str(selected_program.get("name") or "名称未設定") if selected_program else None
+                )
                 st.session_state.diagnosis_saved = False
                 st.session_state.diagnosis_saved_note = None
                 st.session_state.diagnosis_saved_record_id = None
