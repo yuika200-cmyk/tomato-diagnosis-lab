@@ -154,15 +154,22 @@ def _styles():
 }
 /* エディタ周りを他のカードと統一（Ace自体はiframeのため外枠に適用） */
 .st-key-pi_ace_card {
-    background: #FCFEFC !important;
+    background: #F7FAF7 !important;
     border: 1px solid #DCE9E0 !important;
-    border-radius: 14px !important;
-    padding: 1rem 1.15rem .7rem !important;
+    border-radius: 12px !important;
+    padding: .75rem .9rem .55rem !important;
+    box-shadow: none !important;
+}
+.st-key-pi_ace_card [data-testid="stVerticalBlock"] {
+    gap: .45rem !important;
 }
 .st-key-pi_ace_card iframe {
+    display: block !important;
+    width: 100% !important;
     border: 1px solid #C4D9CB !important;
-    border-radius: 9px !important;
+    border-radius: 8px !important;
     background: #FFFFFF !important;
+    box-shadow: none !important;
 }
 .st-key-pi_ace_card button[kind="secondary"] {
     background: #FFFFFF !important;
@@ -357,7 +364,6 @@ def _show_advice():
     st.markdown('<div class="pi-title">アドバイスの内容を改善する</div>', unsafe_allow_html=True)
     selected = _select_advice_model()
     if selected is None:
-        _back()
         return
     identity, category, labels, defaults = selected
     variable = {"全体": "whole_result", "葉": "leaf_result", "実": "fruit_result"}[category]
@@ -407,7 +413,6 @@ def _show_advice():
                 st.markdown("**変更後**")
                 st.write(after)
         st.caption("この比較は学習用の模擬実行です。変更はこの画面の操作中のみ保持され、本番のAI診断やほかの利用者には反映されません。")
-    _back()
 
 
 def _condition_template(model):
@@ -497,7 +502,7 @@ def _show_conditions():
     labels = list(ADVICE[model])
     variable = {"全体": "whole_result", "葉": "leaf_result", "実": "fruit_result"}[model]
     st.markdown('<div class="pi-step"><span class="pi-circle">2</span>プログラムを書き換えよう</div>', unsafe_allow_html=True)
-    st.caption("最初から入っているPythonを自由に書き換えられます。条件の追加・変更、アドバイスの変更を試しましょう。")
+    st.caption("条件やアドバイスを書き換えてみましょう。")
     # モデルごとの編集内容を別々に保持。再描画・切替時も途中の内容を維持する。
     editor_key = f"pi_free_code_{source}_{model}"
     epoch_key = f"pi_ace_epoch_{source}_{model}"
@@ -530,8 +535,8 @@ def _show_conditions():
                 show_print_margin=False,
                 wrap=True,
                 auto_update=True,
-                min_lines=11,
-                max_lines=24,
+                min_lines=9,
+                max_lines=20,
                 key=f"pi_ace_{source}_{model}_{st.session_state[epoch_key]}",
             )
             if code is None:
@@ -572,7 +577,6 @@ def _show_conditions():
                 st.markdown("**変更後**")
                 st.write(after)
         st.caption("安全な範囲で条件分岐を再現した模擬実行です。他の利用者や本体アプリには反映しません。")
-    _back()
 
 
 def show():
