@@ -3969,72 +3969,86 @@ elif st.session_state.page == "model_improve":
 
     st.markdown("""
     <style>
-      .model-unified-heading {font-size:clamp(23px,2.6vw,27px);font-weight:850;color:#173b2b;margin:5px 0 7px;}
-      .model-unified-caption {font-size:14px;color:#66796e;line-height:1.65;margin-bottom:14px;}
-      .model-unified-step {font-weight:800;font-size:16px;color:#173b2b;margin:6px 0 10px;}
-      .model-unified-note {font-size:13px;color:#63766b;line-height:1.65;}
-      div[data-testid="stMainBlockContainer"]:has(.model-unified-heading) .stTabs [data-baseweb="tab"] {font-size:14px;font-weight:700;}
-      /* .tm ファイル入力：植物写真用の共通CSSをここだけ上書き */
-      div[data-testid="stMainBlockContainer"]:has(.model-unified-heading)
-        [data-testid="stFileUploaderDropzone"]::before {
-          content: "編集用データ（.tm）を選択してください" !important;
-          font-size:14px !important;
-          font-weight:700 !important;
-      }
-      div[data-testid="stMainBlockContainer"]:has(.model-unified-heading)
-        [data-testid="stFileUploaderDropzone"]::after {
-          content: ".tm形式対応" !important;
-          font-size:12px !important;
-      }
-      div[data-testid="stMainBlockContainer"]:has(.model-unified-heading)
-        [data-testid="stFileUploader"] button::after {
-          content: "ファイルを選択" !important;
-          font-size:14px !important;
-      }
-      div[data-testid="stMainBlockContainer"]:has(.model-unified-heading)
-        [data-testid="stFileUploaderDropzone"] {
-          min-height:112px !important;
-          padding:16px !important;
-      }
-
+      .model-improve-title {font-size:1.5rem;font-weight:750;color:#28463A;margin:.15rem 0 .65rem;line-height:1.45;}
+      .model-menu-title {font-size:clamp(.9rem,1.1vw,1.03rem);font-weight:750;color:#28463A;line-height:1.45;margin:0 0 .5rem;}
+      .model-menu-description {font-size:.83rem;color:#586A60;line-height:1.55;min-height:3.6em;}
+      .model-menu-num {display:inline-grid;place-items:center;width:1.9rem;height:1.9rem;background:#E9F3EC;color:#3D8162;border-radius:10px;margin-right:.55rem;font-weight:750;}
+      .model-section-title {font-size:1.02rem;font-weight:700;color:#28463A;margin:.5rem 0 .5rem;line-height:1.5;}
+      .model-note {font-size:.84rem;color:#63766b;line-height:1.65;}
+      [class*="st-key-model_menu_"] [data-testid="stVerticalBlockBorderWrapper"] {background:#fff !important;border:1px solid #DFE8E1 !important;border-radius:13px !important;}
+      [class*="st-key-model_menu_"] [data-testid="stVerticalBlock"] {gap:.6rem !important;}
+      [class*="st-key-model_menu_"] button[kind="primary"] {font-size:.86rem !important;white-space:normal !important;min-height:2.9rem !important;background:#3D8162 !important;border-color:#3D8162 !important;color:#fff !important;font-weight:700 !important;}
+      [class*="st-key-model_menu_"] button[kind="primary"]:hover {background:#326B51 !important;border-color:#326B51 !important;}
+      [class*="st-key-model_secondary_"] button {border-color:#C7D9CC !important;color:#3D8162 !important;font-size:.91rem !important;}
+      /* .tm ファイル入力：写真アップロード用の全体CSSをこのページだけ補正 */
+      div[data-testid="stMainBlockContainer"]:has(.model-improve-marker) [data-testid="stFileUploaderDropzone"]::before {content:"編集用データ（.tm）を選択してください" !important;font-size:14px !important;font-weight:700 !important;}
+      div[data-testid="stMainBlockContainer"]:has(.model-improve-marker) [data-testid="stFileUploaderDropzone"]::after {content:".tm形式対応" !important;font-size:12px !important;}
+      div[data-testid="stMainBlockContainer"]:has(.model-improve-marker) [data-testid="stFileUploader"] button::after {content:"ファイルを選択" !important;font-size:14px !important;}
+      div[data-testid="stMainBlockContainer"]:has(.model-improve-marker) [data-testid="stFileUploaderDropzone"] {min-height:112px !important;padding:16px !important;}
+      @media(max-width:750px) {.model-menu-description {min-height:0;}}
     </style>
-    <div class="model-unified-heading">AIモデルを改善する</div>
-    <div class="model-unified-caption">モデルの改善・登録・編集用データの保存と公開設定を、ここでまとめて行えます。</div>
+    <div class="model-improve-marker" style="height:0"></div>
+    <div class="model-improve-title">AIモデルを改善しよう</div>
     """, unsafe_allow_html=True)
 
-    step_train, step_register, step_save = st.tabs([
-        "① AIモデルを改善する", "② 改善したモデルを登録する", "③ 編集用データを保存・公開する"
-    ])
-    with step_train:
-        st.markdown('<div class="model-unified-step">Teachable Machineでモデルを改善する</div>', unsafe_allow_html=True)
-        st.write("ミニトマトの学習画像を確認し、Teachable Machineで画像を追加してモデルを再学習します。")
-        if st.button("元のモデルと学習画像を見る", key="model_unified_gallery", use_container_width=True):
-            st.session_state.page = "training_gallery"
-            st.session_state.force_scroll_top = True
-            st.rerun()
-        st.link_button("Teachable Machineを開く", "https://teachablemachine.withgoogle.com/train/image", use_container_width=True)
-        st.caption("学習後は、モデルURLを取得して②へ進みます。編集用プロジェクトも残したいときは③で.tmファイルを保存します。")
+    # 編集画面を切り替えても既存の登録データ・共有データは変更しない。
+    model_view = st.session_state.get("model_improve_view", "choose")
+    if model_view == "choose":
+        first, second, third = st.columns(3, gap="small")
+        with first:
+            with st.container(border=True, key="model_menu_train"):
+                st.markdown('<div class="model-menu-title"><span class="model-menu-num">①</span>AIモデルを改善する</div>', unsafe_allow_html=True)
+                st.markdown('<div class="model-menu-description">学習画像を追加して、AIモデルを再学習します。</div>', unsafe_allow_html=True)
+                if st.button("① モデルを改善する  ›", type="primary", use_container_width=True, key="model_open_train"):
+                    st.session_state.model_improve_view = "train"
+                    st.rerun()
+        with second:
+            with st.container(border=True, key="model_menu_register"):
+                st.markdown('<div class="model-menu-title"><span class="model-menu-num">②</span>改善したモデルを登録する</div>', unsafe_allow_html=True)
+                st.markdown('<div class="model-menu-description">改善したAIモデルを登録・管理します。</div>', unsafe_allow_html=True)
+                if st.button("② モデルを登録する  ›", type="primary", use_container_width=True, key="model_open_register"):
+                    st.session_state.model_improve_view = "register"
+                    st.rerun()
+        with third:
+            with st.container(border=True, key="model_menu_share"):
+                st.markdown('<div class="model-menu-title"><span class="model-menu-num">③</span>編集用データを保存・公開する</div>', unsafe_allow_html=True)
+                st.markdown('<div class="model-menu-description">.tmファイルを保存し、共有の許可を設定します。</div>', unsafe_allow_html=True)
+                if st.button("③ 編集用データを保存する  ›", type="primary", use_container_width=True, key="model_open_share"):
+                    st.session_state.model_improve_view = "share"
+                    st.rerun()
 
-    with step_register:
-        # 既存のモデル登録・管理画面をそのまま利用。登録済みのモデルも表示する。
-        model_registry.show()
-
-    with step_save:
-        # 編集用.tmの保存・公開許可・後からの取り消しを一つの画面に統合。
-        model_project_share.show(embedded=True)
-
-    st.divider()
-    col_compare, col_public = st.columns(2, gap="small")
-    with col_compare:
-        if st.button("元のモデルと改善モデルを比較する", key="model_unified_compare", use_container_width=True):
+        st.write("")
+        if st.button("🌱 元のモデルと改善モデルを比較して診断する", type="primary", use_container_width=True, key="model_compare_diagnosis"):
             st.session_state.page = "registered_model_diagnosis"
             st.session_state.force_scroll_top = True
             st.rerun()
-    with col_public:
-        if st.button("公開されたモデルを見る", key="model_unified_public", use_container_width=True):
-            st.session_state.page = "public_models"
-            st.session_state.force_scroll_top = True
+        with st.container(key="model_secondary_public"):
+            if st.button("公開されたモデルを見る", use_container_width=True, key="model_show_public"):
+                st.session_state.page = "public_models"
+                st.session_state.force_scroll_top = True
+                st.rerun()
+    else:
+        if model_view == "train":
+            st.markdown('<div class="model-section-title">Teachable Machineでモデルを改善する</div>', unsafe_allow_html=True)
+            st.write("ミニトマトの学習画像を確認し、Teachable Machineで画像を追加してモデルを再学習します。")
+            if st.button("元のモデルと学習画像を見る", key="model_unified_gallery", use_container_width=True):
+                st.session_state.page = "training_gallery"
+                st.session_state.force_scroll_top = True
+                st.rerun()
+            st.link_button("Teachable Machineを開く", "https://teachablemachine.withgoogle.com/train/image", use_container_width=True)
+            st.caption("学習後はモデルURLを取得して②で登録します。編集用データも残す場合は③で.tmファイルを保存します。")
+        elif model_view == "register":
+            model_registry.show()
+        elif model_view == "share":
+            model_project_share.show(embedded=True)
+        else:
+            st.session_state.model_improve_view = "choose"
             st.rerun()
+        st.write("")
+        with st.container(key="model_secondary_back"):
+            if st.button("← AIモデルの改善方法を選ぶ画面に戻る", use_container_width=True, key="model_return_to_menu"):
+                st.session_state.model_improve_view = "choose"
+                st.rerun()
 
 elif st.session_state.page == "registered_model_diagnosis":
     # 古い registered_model_diagnosis.py が残っている場合に
@@ -4171,4 +4185,3 @@ if st.session_state.page not in ("model_registry", "public_models", "registered_
     # ログイン中のマイページには専用の「ホーム画面に戻る」がある。
     if not (st.session_state.page == "account" and history_cloud.user() is not None):
         bottom_back_button()
-        
