@@ -13,7 +13,17 @@ from PIL import Image, ImageOps
 from model_registry import validate_model_url
 
 _FRONTEND = Path(__file__).resolve().parent / 'registered_inference_ui'
-_component = components.declare_component('tomato_registered_inference_v1', path=str(_FRONTEND))
+# Do not crash the entire app during import when the frontend directory
+# has not yet been deployed. Diagnose the missing deployment file on use.
+def _load_component():
+    if not (_FRONTEND / 'index.html').is_file():
+        raise FileNotFoundError(
+            '改善AIモデル用の画面ファイルが見つかりません。'
+            'GitHub に registered_inference_ui/index.html を配置してください。'
+        )
+    return components.declare_component(
+        'tomato_registered_inference_v1', path=str(_FRONTEND)
+    )
 
 
 def predict(image_bytes: bytes, model_url: str, model_id: str) -> dict | None:
@@ -32,7 +42,8 @@ def predict(image_bytes: bytes, model_url: str, model_id: str) -> dict | None:
     jpeg = out.getvalue()
     photo_hash = hashlib.sha256(jpeg).hexdigest()[:20]
     expected = f'{model_id}:{photo_hash}'
-    value = _component(
+    component = _load_component()
+    value = component(
         model_url=valid_url,
         image_base64=base64.b64encode(jpeg).decode('ascii'),
         identity=expected,
