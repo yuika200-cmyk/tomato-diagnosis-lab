@@ -17,6 +17,7 @@ import streamlit.components.v1 as components
 from PIL import Image, ImageOps
 from pillow_heif import register_heif_opener
 from html import escape
+from difflib import SequenceMatcher
 import history_cloud
 import history_note_sync
 import auth_screen
@@ -3114,18 +3115,30 @@ elif st.session_state.page == "diagnosis_result":
       .result-v2-advice-title {font-size:20px;font-weight:900;color:#14663b;margin-bottom:7px;}
       .result-v2-advice-content {font-size:16px;font-weight:700;color:#213d2d;line-height:1.6;
         background:#f0f8f1;border-radius:10px;padding:10px 13px;white-space:pre-wrap;}
-      /* 保存した改善プログラムを使用した場合のみ比較を表示 */
-      .result-v2-advice-comparison {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;}
-      .result-v2-advice-panel {min-width:0;border:1px solid #dde8e0;border-radius:12px;
-        background:#fff;padding:13px 15px;}
-      .result-v2-advice-panel.improved {border-color:#a7d1b6;background:#f3faf5;}
-      .result-v2-advice-panel-head {font-size:15px;font-weight:850;color:#23543b;margin-bottom:8px;}
-      .result-v2-advice-panel-text {font-size:16px;font-weight:650;color:#243f32;
-        line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere;}
-      .result-v2-advice-program-name {font-size:13px;color:#5b6f61;margin:0 0 10px;overflow-wrap:anywhere;}
+      /* アドバイス比較：アプリ共通の緑色で統一し、違いが読み取りやすいカードに */
+      .result-v2-advice-comparison {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:stretch;}
+      .result-v2-advice-panel {min-width:0;border:1px solid #dce6df;border-radius:11px;
+        background:#fff;padding:15px 17px;display:flex;flex-direction:column;gap:10px;}
+      .result-v2-advice-panel.improved {border:1px solid #c2dec9;background:#f6fbf7;}
+      .result-v2-advice-panel-head {display:flex;align-items:center;gap:8px;
+        font-size:15px;font-weight:850;color:#2c4b39;padding-bottom:9px;
+        border-bottom:1px solid #e5ede7;}
+      .result-v2-advice-panel.improved .result-v2-advice-panel-head {color:#28714b;border-bottom-color:#dcebe0;}
+      .result-v2-advice-panel-head .compare-index {display:inline-grid;place-items:center;
+        background:#edf3ef;color:#45745a;width:23px;height:23px;border-radius:50%;font-size:12px;}
+      .result-v2-advice-panel.improved .compare-index {background:#dcefe2;color:#286e49;}
+      .result-v2-advice-panel-text {font-size:16px;font-weight:600;color:#273c31;
+        line-height:1.8;white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal;}
+      .result-v2-advice-panel-text .compare-highlight {background:#d4efdb;color:#155b34;
+        border-radius:3px;padding:1px 2px;font-weight:800;}
+      .result-v2-advice-program-name {font-size:13px;color:#62736a;margin:3px 0 13px;
+        overflow-wrap:anywhere;}
+      .result-v2-advice-feedback {font-size:13px;color:#3b6f50;background:#f3f8f4;
+        padding:9px 12px;border-radius:9px;margin:11px 0 0;line-height:1.6;}
+      .result-v2-advice-comparison-note {font-size:12px;color:#718078;line-height:1.65;margin-top:9px;}
       @media(max-width:680px) {
-        .result-v2-advice-comparison {grid-template-columns:1fr;gap:9px;}
-        .result-v2-advice-panel {padding:11px 12px;}
+        .result-v2-advice-comparison {grid-template-columns:1fr;gap:10px;}
+        .result-v2-advice-panel {padding:12px 14px;gap:7px;}
         .result-v2-advice-panel-text {font-size:15px;}
       }
       .result-v2-note {font-size:12px;color:#66746b;line-height:1.5;margin:7px 0 3px;}
@@ -3316,23 +3329,47 @@ elif st.session_state.page == "diagnosis_result":
     active_advice = str(record.get("model_advice", "") or "アドバイスはありません。")
     if used_program_name and standard_advice is not None:
         program_name_text = escape(str(used_program_name))
-        standard_text = escape(str(standard_advice or "アドバイスはありません。"))
-        improved_text = escape(active_advice)
+        original = str(standard_advice or "アドバイスはありません。")
+        changed = active_advice
+        same_advice = original == changed
+        # 変更部分だけを強調し、変更していない文章はそのまま表示する。
+        matcher = SequenceMatcher(None, original, changed, autojunk=False)
+        standard_pieces, improved_pieces = [], []
+        for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+            before_piece = escape(original[i1:i2])
+            after_piece = escape(changed[j1:j2])
+            if before_piece:
+                standard_pieces.append(before_piece)
+            if after_piece:
+                if tag == "equal":
+                    improved_pieces.append(after_piece)
+                else:
+                    improved_pieces.append(
+                        f'<span class="compare-highlight">{after_piece}</span>'
+                    )
+        standard_text = "".join(standard_pieces)
+        improved_text = "".join(improved_pieces)
+        feedback = (
+            "今回は標準と改善後で同じアドバイスが表示されました。"
+            "変更した分類が今回の表示対象に含まれていない可能性があります。"
+            if same_advice else
+            "改善によって変わった部分を、右側の薄い緑色で示しています。"
+        )
         st.markdown(
             '<div class="result-v2-advice">'
             '<div class="result-v2-advice-title">💡 アドバイスの比較</div>'
-            f'<div class="result-v2-advice-program-name">使用した改善プログラム：{program_name_text}</div>'
+            f'<div class="result-v2-advice-program-name">使用したプログラム：{program_name_text}</div>'
             '<div class="result-v2-advice-comparison">'
             '<div class="result-v2-advice-panel">'
-            '<div class="result-v2-advice-panel-head">標準のアドバイス</div>'
+            '<div class="result-v2-advice-panel-head"><span class="compare-index">1</span>標準のアドバイス</div>'
             f'<div class="result-v2-advice-panel-text">{standard_text}</div></div>'
             '<div class="result-v2-advice-panel improved">'
-            '<div class="result-v2-advice-panel-head">改善後のアドバイス</div>'
+            '<div class="result-v2-advice-panel-head"><span class="compare-index">2</span>改善後のアドバイス</div>'
             f'<div class="result-v2-advice-panel-text">{improved_text}</div></div>'
             '</div>'
-            '<div class="result-v2-note">同じ写真・同じ標準AIの判定結果で、アドバイスだけを比較しています。'
-            '表示される内容が同じ場合は、変更した分類が今回の上位アドバイスに含まれていない可能性があります。'
-            'AIの診断は参考情報です。実際の作物も確認してください。</div>'
+            f'<div class="result-v2-advice-feedback">{escape(feedback)}</div>'
+            '<div class="result-v2-advice-comparison-note">同じ写真・同じAI判定でアドバイスを比較しています。'
+            'AIの診断結果は参考情報です。</div>'
             '</div>', unsafe_allow_html=True,
         )
     else:
