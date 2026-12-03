@@ -152,6 +152,41 @@ def _styles():
 .st-key-pi_color_preview pre, .st-key-pi_color_preview code {
     font-size: 16px !important; line-height: 1.7 !important;
 }
+/* エディタ周りを他のカードと統一（Ace自体はiframeのため外枠に適用） */
+.st-key-pi_ace_card {
+    background: #FCFEFC !important;
+    border: 1px solid #DCE9E0 !important;
+    border-radius: 14px !important;
+    padding: 1rem 1.15rem .7rem !important;
+}
+.st-key-pi_ace_card iframe {
+    border: 1px solid #C4D9CB !important;
+    border-radius: 9px !important;
+    background: #FFFFFF !important;
+}
+.st-key-pi_ace_card button[kind="secondary"] {
+    background: #FFFFFF !important;
+    color: #2B6B4E !important;
+    border: 1px solid #B7D1C0 !important;
+}
+/* 復元ボタンは控えめな小さい操作にする */
+.st-key-pi_root [class*="st-key-pi_reset_condition_"] button {
+    min-height: 2.1rem !important;
+    padding: .25rem .5rem !important;
+    font-size: .78rem !important;
+    font-weight: 600 !important;
+    white-space: nowrap !important;
+    box-shadow: none !important;
+}
+/* 戻る操作は各編集画面に一つだけ、既存の戻るボタンと同じ淡い色 */
+.st-key-pi_back button {
+    background: transparent !important;
+    color: #60766B !important;
+    border: 1px solid #DCE9E0 !important;
+    font-size: .9rem !important;
+    font-weight: 500 !important;
+    box-shadow: none !important;
+}
 /* ② Ace編集画面：余白・フォント・枠色を他ページと統一 */
 .st-key-pi_root .ace_editor {
     border: 1px solid #B9D4C3 !important;
@@ -190,8 +225,9 @@ def _nav(page):
 
 
 def _back():
+    """編集画面に共通する、前の選択画面へ戻るボタン。"""
     st.write("")
-    if st.button("‹ 改善方法を選ぶ画面に戻る", key="pi_back"):
+    if st.button("← 1ページ前に戻る", key="pi_back", use_container_width=True):
         _nav("choose")
         st.rerun()
 
@@ -468,49 +504,48 @@ def _show_conditions():
     st.session_state.setdefault(editor_key, _condition_template(model))
     st.session_state.setdefault(epoch_key, 0)
 
-    title_col, reset_col = st.columns([3.1, 2.0], vertical_alignment="center")
-    with title_col:
-        st.markdown("**Python ｜ 条件分岐（自由編集）**")
-    with reset_col:
-        if st.button("↺ 元のテンプレートに戻す", use_container_width=True,
-                     key=f"pi_reset_condition_{source}_{model}"):
-            # Ace のキーを更新し、ウィジェット自身の編集状態も確実に初期化する。
-            st.session_state[editor_key] = _condition_template(model)
-            st.session_state[epoch_key] += 1
-            st.session_state.pop("pi_condition_comparison", None)
-            st.rerun()
+    # コードの長さに合わせて高さを調整し、巨大な空白を作らない。
+    # タイトル・復元ボタン・エディタを一つの枠に収める。
+    with st.container(border=True, key="pi_ace_card"):
+        title_col, reset_col = st.columns([5.4, 1.7], vertical_alignment="center")
+        with title_col:
+            st.markdown("**Python ｜ 条件分岐（自由編集）**")
+        with reset_col:
+            if st.button("↺ 初期状態に戻す", use_container_width=True,
+                         key=f"pi_reset_condition_{source}_{model}"):
+                st.session_state[editor_key] = _condition_template(model)
+                st.session_state[epoch_key] += 1
+                st.session_state.pop("pi_condition_comparison", None)
+                st.rerun()
 
-    st.caption("コードを直接編集できます。左側に行番号を表示し、命令や文字列を色分けしています。")
-    if st_ace is not None:
-        code = st_ace(
-            value=st.session_state[editor_key],
-            language="python",
-            theme="chrome",
-            font_size=17,
-            tab_size=4,
-            show_gutter=True,
-            show_print_margin=False,
-            wrap=True,
-            auto_update=True,
-            min_lines=17,
-            max_lines=32,
-            key=f"pi_ace_{source}_{model}_{st.session_state[epoch_key]}",
-        )
-        # ACE は初回の空応答で None を返す場合がある。
-        if code is None:
-            code = st.session_state[editor_key]
+        if st_ace is not None:
+            # 初期9行程度のコードなら11行分だけ表示し、追記に応じて伸びる。
+            code = st_ace(
+                value=st.session_state[editor_key],
+                language="python",
+                theme="chrome",
+                font_size=17,
+                tab_size=4,
+                show_gutter=True,
+                show_print_margin=False,
+                wrap=True,
+                auto_update=True,
+                min_lines=11,
+                max_lines=24,
+                key=f"pi_ace_{source}_{model}_{st.session_state[epoch_key]}",
+            )
+            if code is None:
+                code = st.session_state[editor_key]
+            else:
+                st.session_state[editor_key] = code
         else:
+            st.warning("色分け付きエディタを利用するには requirements.txt に streamlit-ace>=0.1.1 を追加してください。")
+            code = st.text_area(
+                "Pythonコード", value=st.session_state[editor_key],
+                height=275, key=f"pi_fallback_{source}_{model}_{st.session_state[epoch_key]}",
+                label_visibility="collapsed",
+            )
             st.session_state[editor_key] = code
-    else:
-        st.warning("色分け付きエディタを利用するには requirements.txt に streamlit-ace>=0.1.1 を追加してください。")
-        code = st.text_area(
-            "Pythonコード", value=st.session_state[editor_key],
-            height=480, key=f"pi_fallback_{source}_{model}_{st.session_state[epoch_key]}",
-            label_visibility="collapsed",
-        )
-        st.session_state[editor_key] = code
-    st.caption("※『元のテンプレートに戻す』を押すと、このモデルの編集内容は初期状態に戻ります。")
-    st.caption("学習用の模擬実行です。対応する構文は if / elif / else、== / !=、advice への文字列代入、print(advice) です。")
 
     st.markdown('<div class="pi-step"><span class="pi-circle">3</span>実行して比較しよう</div>', unsafe_allow_html=True)
     test_label = st.selectbox("試す診断結果", labels, key=f"pi_cond_test_{source}_{model}")
