@@ -2660,11 +2660,6 @@ if st.session_state.page == "home":
         st.session_state.force_scroll_top = True
         st.rerun()
 
-    with st.expander("GitHub・アプリの開発に参加する"):
-        st.link_button("ソースコードを見る", "https://github.com/yuika200-cmyk/tomato-diagnosis-lab",
-                       use_container_width=True)
-        st.link_button("参加方法を見る", "https://github.com/yuika200-cmyk/tomato-diagnosis-lab/blob/main/CONTRIBUTING.md",
-                       use_container_width=True)
     st.caption("現在の診断対象はミニトマトです。AIの判定は参考情報としてご利用ください。")
 
 
@@ -4069,6 +4064,12 @@ elif st.session_state.page == "model_improve":
                 st.rerun()
             st.link_button("Teachable Machineを開く", "https://teachablemachine.withgoogle.com/train/image", use_container_width=True)
             st.caption("学習後はモデルURLを取得して②で登録します。編集用データも残す場合は③で.tmファイルを保存します。")
+            st.write("")
+            with st.container(key="model_secondary_train_return"):
+                if st.button("← AIモデルの改善方法を選ぶ画面に戻る", key="model_train_return_to_choose", use_container_width=True):
+                    st.session_state.model_improve_view = "choose"
+                    st.session_state.force_scroll_top = True
+                    st.rerun()
         elif model_view == "register":
             # 登録モジュール内の「1ページ前に戻る」は専用の戻り先に変更する。
             # 元のボタンを二重に表示せず、登録機能はそのまま利用する。
