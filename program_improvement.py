@@ -792,33 +792,6 @@ def _show_conditions():
             )
             st.session_state[editor_key] = code
 
-    st.markdown('<div class="pi-step"><span class="pi-circle">3</span>実行して比較しよう</div>', unsafe_allow_html=True)
-    test_label = st.selectbox("試す診断結果", labels, key=f"pi_cond_test_{identity}")
-    if st.button("▶ プログラムを実行する", type="primary", use_container_width=True,
-                 key="pi_execute_condition"):
-        try:
-            result = _validate_and_run_code(code, variable, test_label)
-        except ValueError as error:
-            st.session_state.pop("pi_condition_comparison", None)
-            st.error(str(error))
-        else:
-            st.session_state["pi_condition_comparison"] = (
-                identity, model, test_label, code, defaults[test_label], result)
-    data = st.session_state.get("pi_condition_comparison")
-    if data and data[:4] == (identity, model, test_label, code):
-        before, after = data[4], data[5]
-        left, right = st.columns(2)
-        with left:
-            with st.container(border=True):
-                st.markdown("**変更前**")
-                st.write(before)
-        with right:
-            with st.container(border=True):
-                st.markdown("**変更後**")
-                st.write(after)
-        st.caption("保存すると、本人の診断でこの改善版を選択できるようになります。")
-        after_map = {label: _validate_and_run_code(code, variable, label) for label in labels}
-        _persist_section("conditions", identity, model, labels, code, defaults, after_map)
 
 
 def show():
