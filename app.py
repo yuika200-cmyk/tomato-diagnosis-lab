@@ -4071,6 +4071,12 @@ elif st.session_state.page == "model_improve":
             model_registry.show()
         elif model_view == "share":
             model_project_share.show(embedded=True)
+            # 編集用プロジェクト保存ページだけ、改善方法選択画面への戻る操作を表示する。
+            with st.container(key="tmshare_return_menu"):
+                if st.button("← AIモデルの改善方法を選ぶ画面に戻る", key="tmshare_return_to_choose", use_container_width=True):
+                    st.session_state.model_improve_view = "choose"
+                    st.session_state.force_scroll_top = True
+                    st.rerun()
         else:
             st.session_state.model_improve_view = "choose"
             st.rerun()
