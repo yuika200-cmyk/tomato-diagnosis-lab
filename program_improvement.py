@@ -6,7 +6,7 @@ app.py から program_improvement.show() で呼び出します。
 
 import html
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import ast
 import json
 import re
@@ -118,30 +118,29 @@ def _save_program(record, existing_id=None):
 
 
 def _persist_section(mode, identity, category, labels, code, before_map, after_map):
-    """比較後に使う共通の保存UI。利用者固有の保存版として登録。"""
+    """ログイン中の本人専用に保存する。再編集時は選択中の保存版を更新。"""
     if not labels:
         return
     db, user = _db_user()
-    if user is None:
+    if user is None or db is None:
         st.info("改善版を保存するにはログインしてください。")
         return
+    loaded_id = st.session_state.get(f"pi_load_{identity}_{mode}", "")
     saved, error = _my_programs(category)
     if error:
         st.warning(error)
         return
-    matches = [r for r in saved if r.get("model_identity") == identity and r.get("mode") == mode]
-    options = ["新しい改善版として保存"] + [str(r["id"]) for r in matches]
-    names = {str(r["id"]): str(r.get("name") or "名称未設定") for r in matches}
+    selected = next((r for r in saved if str(r.get("id")) == str(loaded_id)
+                     and r.get("model_identity") == identity and r.get("mode") == mode), None)
     st.markdown("**改善したプログラムを保存する**")
-    save_as = st.selectbox("保存方法", options,
-        format_func=lambda v: names.get(v, v), key=f"pi_save_choice_{mode}_{identity}")
-    default_name = f"{category}・{'内容' if mode == 'advice' else '仕組み'}の改善版"
-    name = st.text_input("保存する名前", value=default_name, max_chars=80,
-                         key=f"pi_save_name_{mode}_{identity}")
-    if st.button("💾 改善したプログラムを保存", type="primary", use_container_width=True,
-                 key=f"pi_save_btn_{mode}_{identity}"):
+    default_name = (str(selected.get("name") or "") if selected else
+                    f"{category}・{'内容' if mode == 'advice' else '仕組み'}の改善版")
+    name_key = f"pi_save_name_{mode}_{identity}_{loaded_id or 'new'}"
+    name = st.text_input("プログラム名", value=default_name, max_chars=80, key=name_key)
+    if st.button("💾 プログラムを保存する", type="primary", use_container_width=True,
+                 key=f"pi_save_btn_{mode}_{identity}_{loaded_id or 'new'}"):
         if not name.strip():
-            st.error("保存する名前を入力してください。")
+            st.error("プログラム名を入力してください。")
             return
         model_registration_id = identity.split(":", 1)[1] if identity.startswith("registered:") else None
         record = {
@@ -153,12 +152,12 @@ def _persist_section(mode, identity, category, labels, code, before_map, after_m
             "labels": list(labels),
         }
         try:
-            saved_row = _save_program(record, None if save_as == options[0] else save_as)
+            saved_row = _save_program(record, str(selected["id"]) if selected else None)
         except ValueError as exc:
             st.error(str(exc))
         else:
-            st.success("保存しました！『保存した改善版』から再編集できます。")
             st.session_state["pi_recent_saved"] = saved_row.get("id")
+            st.success("保存しました！『保存したプログラムを見る』から確認・再編集できます。")
 
 
 def _load_draft(identity, mode):
@@ -254,6 +253,25 @@ def _styles():
 .st-key-pi_root [data-testid="stVerticalBlockBorderWrapper"] {
     border-color: #DCE9E0;
     border-radius: 13px;
+}
+/* 保存プログラム一覧：共通の緑とシンプルなカード */
+.st-key-pi_root .pi-saved-name {
+    color: #28463A; font-size: 1.02rem; font-weight: 750;
+    line-height: 1.5; overflow-wrap: anywhere;
+}
+.st-key-pi_root .pi-saved-meta {
+    color: #63766B; font-size: .83rem; line-height: 1.65;
+    margin-top: .1rem;
+}
+.st-key-pi_root .pi-saved-date {
+    color: #596F62; font-size: .84rem; margin-top: .15rem;
+}
+.st-key-pi_root div[class*="st-key-pi_saved_card_"] {
+    background: #FFFFFF; border: 1px solid #DCE9E0;
+    border-radius: 12px; padding: .8rem 1rem;
+}
+.st-key-pi_root div[class*="st-key-pi_saved_card_"] [data-testid="stVerticalBlock"] {
+    gap: .35rem !important;
 }
 /* ① コードと穴埋め欄 */
 .st-key-pi_code_editor {
@@ -403,71 +421,101 @@ def _choose():
         st.rerun()
 
 
+def _format_saved_datetime(value):
+    """Supabase の ISO 日時を日本時間で表示する。"""
+    if not value:
+        return "日時不明"
+    try:
+        dt = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone(timedelta(hours=9))).strftime("%Y/%m/%d %H:%M")
+    except (ValueError, TypeError, OverflowError):
+        return "日時不明"
+
+
 def _show_saved():
-    """本人の保存版を確認し、同じ版の再編集画面につなぐ。"""
-    st.markdown('<div class="pi-title">保存したプログラム</div>', unsafe_allow_html=True)
+    """本人が保存した改善版を、保存日時の新しい順で表示する。"""
+    st.markdown('<div class="pi-title">保存したプログラム一覧</div>', unsafe_allow_html=True)
+    st.caption("プログラム名を選ぶと、内容の確認・再編集ができます。")
     rows, error = _my_programs()
     if error:
         st.warning(error)
         return
+    rows = [row for row in rows if row.get("id")]
     if not rows:
-        st.info("保存したプログラムはまだありません。①または②でプログラムを改善し、保存してください。")
+        st.info("保存済みのプログラムはありません。改善したプログラムを保存すると、ここに表示されます。")
         return
 
-    # Supabase側で本人のデータのみに制限。名前は本人が入力した表示名。
-    options = {str(r["id"]): r for r in rows if r.get("id")}
-    if not options:
-        st.info("保存したプログラムはまだありません。")
-        return
-    st.caption(f"保存済み：{len(options)}件")
-    chosen_id = st.selectbox(
-        "確認するプログラム", list(options),
-        format_func=lambda row_id: (
-            f"{options[row_id].get('name') or '名称未設定'}  ／ "
-            f"{options[row_id].get('category') or '種類未設定'}  ／ "
-            f"{'① 内容' if options[row_id].get('mode') == 'advice' else '② 仕組み'}"
-        ),
-        key="pi_saved_selected_id",
-    )
-    row = options[chosen_id]
-    with st.container(border=True):
-        st.markdown(f"**{html.escape(str(row.get('name') or '名称未設定'))}**")
-        st.caption(
-            f"モデル：{'改善モデル' if row.get('model_source') == 'registered' else '標準モデル'}"
-            f" ／ {row.get('category') or '不明'}"
-            f" ／ {'アドバイスの内容' if row.get('mode') == 'advice' else 'アドバイスの仕組み'}"
-        )
-        st.code(str(row.get("code") or "（保存したコードがありません）"), language="python")
-        with st.expander("保存したアドバイスを見る"):
+    # created_at は新規保存時の日時。updated_at による並べ替えはしない。
+    def date_key(row):
+        try:
+            return datetime.fromisoformat(str(row.get("created_at") or "").replace("Z", "+00:00")).timestamp()
+        except (ValueError, TypeError, OverflowError):
+            return 0
+    rows.sort(key=date_key, reverse=True)
+    st.caption(f"{len(rows)}件の保存データ ／ 新しく保存した順")
+    expanded_id = str(st.session_state.get("pi_saved_expanded_id") or "")
+
+    for row in rows:
+        row_id = str(row["id"])
+        saved_name = html.escape(str(row.get("name") or "名称未設定"))
+        source = "改善モデル" if row.get("model_source") == "registered" else "標準モデル"
+        category = str(row.get("category") or "種類未設定")
+        category_text = html.escape(category)
+        mode = "① アドバイスの内容" if row.get("mode") == "advice" else "② アドバイスの仕組み"
+        saved_at = _format_saved_datetime(row.get("created_at"))
+        updated_at = _format_saved_datetime(row.get("updated_at"))
+        with st.container(border=True, key=f"pi_saved_card_{row_id}"):
+            st.markdown(
+                f'<div style="font-size:19px;font-weight:800;line-height:1.5;color:#244b39;overflow-wrap:anywhere">'
+                f'{saved_name}</div>', unsafe_allow_html=True,
+            )
+            st.markdown(
+                f'<div style="font-size:13px;color:#526b5a;line-height:1.7">'
+                f'{source} ／ {category_text} ／ {mode}</div>'
+                f'<div style="font-size:14px;color:#3d8162;font-weight:650;margin-top:3px">'
+                f'保存日時：{saved_at}</div>', unsafe_allow_html=True,
+            )
+            if updated_at != saved_at and updated_at != "日時不明":
+                st.caption(f"最終更新：{updated_at}")
+
+            is_open = expanded_id == row_id
+            if st.button("内容を閉じる" if is_open else "内容を見る", key=f"pi_saved_detail_{row_id}",
+                         type="secondary", use_container_width=False):
+                st.session_state["pi_saved_expanded_id"] = "" if is_open else row_id
+                st.rerun()
+            if not is_open:
+                continue
+            st.markdown("**保存したPythonプログラム**")
+            st.code(str(row.get("code") or "# 保存したコードはありません"), language="python")
             mapping = row.get("advice_map") or {}
-            if isinstance(mapping, dict):
-                for label, advice in mapping.items():
-                    st.markdown(f"**{html.escape(str(label))}**")
-                    st.write(str(advice))
-            else:
-                st.info("アドバイスの情報はありません。")
-
-    if st.button("✏️ この保存版を再編集する", type="primary",
-                 use_container_width=True, key="pi_edit_saved"):
-        mode = str(row.get("mode"))
-        category = str(row.get("category"))
-        identity = str(row.get("model_identity"))
-        if mode not in ("advice", "conditions") or category not in ("全体", "葉", "実"):
-            st.error("保存情報が不正なため再編集できません。")
-            return
-        if not (identity == f"standard:{category}" or identity.startswith("registered:")):
-            st.error("モデルの登録情報が一致しません。")
-            return
-        is_registered = identity.startswith("registered:")
-        prefix = "pi_advice" if mode == "advice" else "pi_condition"
-        st.session_state[f"{prefix}_source"] = "改善したモデル" if is_registered else "標準モデル"
-        st.session_state[f"{prefix}_category"] = category
-        if is_registered:
-            selected_model_id = identity.split(":", 1)[1]
-            st.session_state["pi_registered_model_id" if mode == "advice" else "pi_cond_registered_id"] = selected_model_id
-        st.session_state[f"pi_load_{identity}_{mode}"] = chosen_id
-        _nav(mode)
-        st.rerun()
+            if isinstance(mapping, dict) and mapping:
+                with st.expander("分類ごとのアドバイスを見る"):
+                    for label, advice in mapping.items():
+                        st.markdown(f"**{html.escape(str(label))}**")
+                        st.write(str(advice))
+            if st.button("このプログラムを再編集する", type="primary", use_container_width=True,
+                         key=f"pi_edit_saved_{row_id}"):
+                edit_mode = str(row.get("mode"))
+                edit_category = str(row.get("category"))
+                identity = str(row.get("model_identity"))
+                if edit_mode not in ("advice", "conditions") or edit_category not in ("全体", "葉", "実"):
+                    st.error("保存情報が不正なため再編集できません。")
+                    return
+                if not (identity == f"standard:{edit_category}" or identity.startswith("registered:")):
+                    st.error("モデルの登録情報が一致しません。")
+                    return
+                is_registered = identity.startswith("registered:")
+                prefix = "pi_advice" if edit_mode == "advice" else "pi_condition"
+                st.session_state[f"{prefix}_source"] = "改善したモデル" if is_registered else "標準モデル"
+                st.session_state[f"{prefix}_category"] = edit_category
+                if is_registered:
+                    model_id = identity.split(":", 1)[1]
+                    st.session_state["pi_registered_model_id" if edit_mode == "advice" else "pi_cond_registered_id"] = model_id
+                st.session_state[f"pi_load_{identity}_{edit_mode}"] = row_id
+                _nav(edit_mode)
+                st.rerun()
 
 
 def _line(code):
