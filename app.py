@@ -2499,6 +2499,13 @@ if st.session_state.page == "home":
     st.markdown(
         """
         <style>
+        /* ホームに紛れ込む旧版のモデル改善用戻るボタンを非表示 */
+        .st-key-model_secondary_back,
+        .st-key-model_return_to_menu,
+        [class*="st-key-model_secondary_back"],
+        [class*="st-key-model_return_to_menu"] {
+            display: none !important;
+        }
         /* ホーム画面：読みやすい余白を確保。ほかの画面は変更しない */
         div[data-testid="stMainBlockContainer"] {
             max-width: 950px !important;
@@ -4003,17 +4010,6 @@ elif st.session_state.page == "model_improve":
           color:#F1F5F2 !important;
           -webkit-text-fill-color:#F1F5F2 !important;
       }
-      /* 独自の戻るボタンは白背景・濃緑文字に固定 */
-      div[data-testid="stMainBlockContainer"] .st-key-model_secondary_back button,
-      div[data-testid="stMainBlockContainer"] .st-key-model_secondary_back button p,
-      div[data-testid="stMainBlockContainer"] .st-key-model_secondary_back button span {
-          background:#FFFFFF !important;
-          background-image:none !important;
-          color:#215B40 !important;
-          -webkit-text-fill-color:#215B40 !important;
-          box-shadow:none !important;
-      }
-
       /* .tm ファイル入力：写真アップロード用の全体CSSをこのページだけ補正 */
       div[data-testid="stMainBlockContainer"]:has(.model-improve-marker) [data-testid="stFileUploaderDropzone"]::before {content:"編集用データ（.tm）を選択してください" !important;font-size:14px !important;font-weight:700 !important;}
       div[data-testid="stMainBlockContainer"]:has(.model-improve-marker) [data-testid="stFileUploaderDropzone"]::after {content:".tm形式対応" !important;font-size:12px !important;}
