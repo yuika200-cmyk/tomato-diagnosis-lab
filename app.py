@@ -2538,6 +2538,11 @@ if st.session_state.page == "home":
             font-size: 14px; color: #52645a; line-height: 1.6;
             margin-bottom: 3px;
         }
+        .compact-home-try-desc {
+            color: #5d7165; font-size: 13px; line-height: 1.55;
+            margin: 0.1rem 0 0.15rem;
+            text-align: center;
+        }
         /* ボタンは押しやすい高さを維持。強調色は診断だけ */
         div[data-testid="stMainBlockContainer"] .stButton > button,
         div[data-testid="stMainBlockContainer"] .stLinkButton > a {
@@ -2563,6 +2568,7 @@ if st.session_state.page == "home":
             border: 1px solid #e0e5e1 !important;
         }
         @media (max-width: 640px) {
+            .compact-home-try-desc {font-size: 12px; text-align: left;}
             .compact-home-heading {font-size: 20px;}
             .compact-home-card-title {font-size: 18px;}
             .compact-home-sub,.compact-home-card-desc {font-size: 13px;}
@@ -2632,16 +2638,18 @@ if st.session_state.page == "home":
                 st.session_state.force_scroll_top = True
                 st.rerun()
 
-    st.markdown('<div class="compact-home-heading">改善したアプリを試す</div>', unsafe_allow_html=True)
-    with st.container(border=True):
-        st.markdown('<div class="compact-home-card-title">改善したアプリで診断する</div>'
-                    '<div class="compact-home-card-desc">保存したAIモデルとプログラムを組み合わせ、標準の診断と比較します。</div>',
-                    unsafe_allow_html=True)
-        if st.button("改善したアプリで診断する", type="primary", use_container_width=True,
-                     key="home_open_combined_diagnosis"):
-            st.session_state.page = "combined_diagnosis_setup"
-            st.session_state.force_scroll_top = True
-            st.rerun()
+    # 改善したアプリを試す：改善メニュー直下にまとめ、重複した見出しや外枠をなくす。
+    st.markdown(
+        '<div class="compact-home-try-desc">'
+        '保存したAIモデルとプログラムを組み合わせ、標準の診断と比較できます。'
+        '</div>',
+        unsafe_allow_html=True,
+    )
+    if st.button("🌱 改善したアプリで診断する", type="primary", use_container_width=True,
+                 key="home_open_combined_diagnosis"):
+        st.session_state.page = "combined_diagnosis_setup"
+        st.session_state.force_scroll_top = True
+        st.rerun()
 
     with st.expander("GitHub・アプリの開発に参加する"):
         st.link_button("ソースコードを見る", "https://github.com/yuika200-cmyk/tomato-diagnosis-lab",
