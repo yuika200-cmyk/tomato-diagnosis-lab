@@ -1,1 +1,33 @@
 
+<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><style>
+html,body{margin:0;padding:0;font-family:system-ui,sans-serif;color:#365b46;background:transparent;font-size:13px}
+#status{margin:4px 0;color:#3D8162}#status.error{color:#ad3a3a}
+</style>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.3.1/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8/dist/teachablemachine-image.min.js"></script>
+</head><body><div id="status" role="status">改善AIモデルの判定を準備しています…</div><script>
+// Streamlit custom-component protocol, no independent server required.
+const el=document.getElementById('status');
+function emit(type, obj){window.parent.postMessage({isStreamlitMessage:true,type,...obj},'*');}
+function ready(){emit('streamlit:componentReady',{apiVersion:1});emit('streamlit:setFrameHeight',{height:42});}
+window.addEventListener('message',async event=>{
+  if(!event.data||event.data.type!=='streamlit:render')return;
+  const args=event.data.args||{};
+  if(window.currentIdentity===args.identity)return;
+  window.currentIdentity=args.identity;
+  el.textContent='改善AIモデルで写真を判定しています…';
+  try {
+    if(!window.tmImage)throw new Error('判定ライブラリを読み込めませんでした。');
+    const img=new Image();img.src='data:image/jpeg;base64,'+args.image_base64;
+    await new Promise((ok,bad)=>{img.onload=ok;img.onerror=()=>bad(new Error('写真が読み込めません。'));});
+    const model=await tmImage.load(args.model_url+'model.json',args.model_url+'metadata.json');
+    const results=await model.predict(img,false);
+    if(!results.length)throw new Error('判定結果がありません。');
+    const entries=results.map(x=>({label:String(x.className),score:Number(x.probability)}));
+    if(entries.some(x=>!Number.isFinite(x.score)))throw new Error('判定値が不正です。');
+    emit('streamlit:setComponentValue',{value:{identity:args.identity,class_scores:entries}});
+    el.textContent='改善AIモデルの判定が完了しました。';
+  } catch(err) {el.className='error';el.textContent='改善モデルを読み込めませんでした。モデルURL・ネットワークを確認してください。';}
+});
+ready();
+</script></body></html>
