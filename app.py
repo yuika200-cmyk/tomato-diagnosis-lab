@@ -2618,6 +2618,8 @@ if st.session_state.page == "home":
                         unsafe_allow_html=True)
             if st.button("プログラムの改善へ", use_container_width=True,
                          key="home_open_program_improvement"):
+                # 毎回、①・②と保存済み一覧の選択画面から開く。
+                st.session_state["pi_page"] = "choose"
                 st.session_state.page = "program_improvement"
                 st.session_state.force_scroll_top = True
                 st.rerun()
