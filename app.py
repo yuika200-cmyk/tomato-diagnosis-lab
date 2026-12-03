@@ -2728,7 +2728,6 @@ elif st.session_state.page == "combined_diagnosis_setup":
                 st.caption(f"改善AIは「{mcat}」、改善プログラムは「{pcat}」に適用します。")
             if chosen_program.get("model_source") == "registered" and str(chosen_program.get("model_registration_id")) != model_choice:
                 st.warning("このプログラムは別の登録AIモデル用です。分類名が一致しない場合、共通のアドバイスが表示されます。")
-        st.info("比較は「標準モデル＋標準プログラム」と「今回選んだ組み合わせ」で行います。")
         if st.button("写真を選んで診断する",type="primary",use_container_width=True,key="combo_go_upload"):
             st.session_state["combo_active"] = True
             st.session_state["combo_model_id"] = None if model_choice == "standard" else model_choice
