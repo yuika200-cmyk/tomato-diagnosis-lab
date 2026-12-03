@@ -2783,6 +2783,16 @@ elif st.session_state.page == "diagnosis_upload":
         color: #5a6960 !important;
         box-shadow: none !important;
       }
+      .diagnosis-active-program {
+        color: #52645a;
+        font-size: 14px;
+        font-weight: 650;
+        line-height: 1.55;
+        margin: 4px 0 10px;
+        padding: 0;
+        background: transparent;
+        border: none;
+      }
       /* 診断するボタンは操作しやすい高さを確保。 */
       div[data-testid="stMainBlockContainer"] .stButton button { min-height: 44px; }
       @media (max-width: 640px) {
@@ -2795,6 +2805,33 @@ elif st.session_state.page == "diagnosis_upload":
     st.markdown('<div class="diagnosis-new-title">今日の診断</div>'
                 f'<div class="diagnosis-new-meta">記録日：{today_text}　｜　対象：ミニトマト</div>',
                 unsafe_allow_html=True)
+
+    # 保存一覧で選んだ本人の改善版のみ有効。画面表示のたびにDBで所有者確認する。
+    selected_program = None
+    selected_program_id = st.session_state.get("diagnosis_program_id")
+    if selected_program_id:
+        own_programs = program_improvement.get_saved_programs_for_diagnosis()
+        selected_program = next(
+            (row for row in own_programs
+             if str(row.get("id")) == str(selected_program_id)
+             and row.get("model_source") == "standard"
+             and row.get("model_identity") == "standard:" + str(row.get("category"))),
+            None,
+        )
+        if selected_program:
+            # 診断画面の冒頭に目立ちすぎない文字で表示する。
+            program_title = escape(str(selected_program.get("name") or "名称未設定"))
+            category_title = escape(str(selected_program.get("category") or ""))
+            st.markdown(
+                '<div class="diagnosis-active-program">'
+                f'使用する改善プログラム：{program_title}（{category_title}モデル）'
+                '</div>',
+                unsafe_allow_html=True,
+            )
+        else:
+            st.warning("保存した改善プログラムを読み込めませんでした。標準のアドバイスで診断します。")
+            st.session_state.pop("diagnosis_program_id", None)
+
 
     st.markdown('<div class="diagnosis-new-section">① 植え付け日</div>', unsafe_allow_html=True)
     known = st.checkbox("植え付け日が分かる", value=st.session_state.planting_date_known,
@@ -2932,28 +2969,6 @@ elif st.session_state.page == "diagnosis_upload":
     if missing_models:
         st.error("AI診断用の学習済みモデルが未配置です。管理者にお問い合わせください。写真や記録は送信されません。")
 
-    # 保存一覧で選んだ本人の改善版のみ有効。画面表示のたびにDBで所有者確認する。
-    selected_program = None
-    selected_program_id = st.session_state.get("diagnosis_program_id")
-    if selected_program_id:
-        own_programs = program_improvement.get_saved_programs_for_diagnosis()
-        selected_program = next(
-            (row for row in own_programs
-             if str(row.get("id")) == str(selected_program_id)
-             and row.get("model_source") == "standard"
-             and row.get("model_identity") == "standard:" + str(row.get("category"))),
-            None,
-        )
-        if selected_program:
-            st.info("使用する改善プログラム：" + str(selected_program.get("name") or "名称未設定")
-                    + "（" + str(selected_program.get("category")) + "モデル）")
-            if st.button("標準のアドバイスに戻す", key="diagnosis_clear_saved_program"):
-                st.session_state.pop("diagnosis_program_id", None)
-                st.rerun()
-        else:
-            st.warning("保存した改善プログラムを読み込めませんでした。標準のアドバイスで診断します。")
-            st.session_state.pop("diagnosis_program_id", None)
-
     if st.button("診断する", use_container_width=True, disabled=bool(missing_models)):
         if whole_file is None:
             st.warning("全体写真を1枚アップロードしてください。")
@@ -2979,7 +2994,8 @@ elif st.session_state.page == "diagnosis_upload":
                     progress_value, harvest_basis = None, "今回の写真に実が写っていないため、算出していません。"
                 # 選択した改善プログラムのアドバイスだけ差し替える。
                 # AIの判定モデル自体は標準のままで、他のモデルのアドバイスは維持する。
-                diagnosis_advice = model_advice(predictions)
+                standard_diagnosis_advice = model_advice(predictions)
+                diagnosis_advice = standard_diagnosis_advice
                 if selected_program is not None:
                     try:
                         chosen_category = str(selected_program["category"])
@@ -3050,6 +3066,11 @@ elif st.session_state.page == "diagnosis_upload":
                 st.session_state.diagnosis_used_program_name = (
                     str(selected_program.get("name") or "名称未設定") if selected_program else None
                 )
+                # 比較に使うのは同じ写真・同じAI判定による標準アドバイス。
+                # 診断履歴の model_advice は従来どおり、実際に使用した方を保存する。
+                st.session_state.diagnosis_standard_advice = (
+                    standard_diagnosis_advice if selected_program else None
+                )
                 st.session_state.diagnosis_saved = False
                 st.session_state.diagnosis_saved_note = None
                 st.session_state.diagnosis_saved_record_id = None
@@ -3093,6 +3114,20 @@ elif st.session_state.page == "diagnosis_result":
       .result-v2-advice-title {font-size:20px;font-weight:900;color:#14663b;margin-bottom:7px;}
       .result-v2-advice-content {font-size:16px;font-weight:700;color:#213d2d;line-height:1.6;
         background:#f0f8f1;border-radius:10px;padding:10px 13px;white-space:pre-wrap;}
+      /* 保存した改善プログラムを使用した場合のみ比較を表示 */
+      .result-v2-advice-comparison {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;}
+      .result-v2-advice-panel {min-width:0;border:1px solid #dde8e0;border-radius:12px;
+        background:#fff;padding:13px 15px;}
+      .result-v2-advice-panel.improved {border-color:#a7d1b6;background:#f3faf5;}
+      .result-v2-advice-panel-head {font-size:15px;font-weight:850;color:#23543b;margin-bottom:8px;}
+      .result-v2-advice-panel-text {font-size:16px;font-weight:650;color:#243f32;
+        line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere;}
+      .result-v2-advice-program-name {font-size:13px;color:#5b6f61;margin:0 0 10px;overflow-wrap:anywhere;}
+      @media(max-width:680px) {
+        .result-v2-advice-comparison {grid-template-columns:1fr;gap:9px;}
+        .result-v2-advice-panel {padding:11px 12px;}
+        .result-v2-advice-panel-text {font-size:15px;}
+      }
       .result-v2-note {font-size:12px;color:#66746b;line-height:1.5;margin:7px 0 3px;}
       .result-v2-memo-title {font-size:18px;font-weight:900;color:#173e2c;margin-top:2px;}
       .result-v2-memo-help {font-size:13px;color:#65746c;margin:0 0 4px;}
@@ -3274,12 +3309,39 @@ elif st.session_state.page == "diagnosis_result":
         + header + ''.join(rows) + note + '</div>', unsafe_allow_html=True,
     )
 
-    st.markdown(
-        '<div class="result-v2-advice"><div class="result-v2-advice-title">💡 今日のアドバイス</div>'
-        f'<div class="result-v2-advice-content">{escape(record.get("model_advice", "") or "アドバイスはありません。")}</div>'
-        '<div class="result-v2-note">ⓘ AIの診断結果は参考情報です。実際の作物の状態や栽培記録も確認してください。</div>'
-        '</div>', unsafe_allow_html=True,
-    )
+    # 改善プログラムを使った診断だけ、同じAI判定での標準版と改善版を比較する。
+    # 保存済み履歴には従来と同じ model_advice だけを格納するため、DB変更不要。
+    used_program_name = st.session_state.get("diagnosis_used_program_name")
+    standard_advice = st.session_state.get("diagnosis_standard_advice")
+    active_advice = str(record.get("model_advice", "") or "アドバイスはありません。")
+    if used_program_name and standard_advice is not None:
+        program_name_text = escape(str(used_program_name))
+        standard_text = escape(str(standard_advice or "アドバイスはありません。"))
+        improved_text = escape(active_advice)
+        st.markdown(
+            '<div class="result-v2-advice">'
+            '<div class="result-v2-advice-title">💡 アドバイスの比較</div>'
+            f'<div class="result-v2-advice-program-name">使用した改善プログラム：{program_name_text}</div>'
+            '<div class="result-v2-advice-comparison">'
+            '<div class="result-v2-advice-panel">'
+            '<div class="result-v2-advice-panel-head">標準のアドバイス</div>'
+            f'<div class="result-v2-advice-panel-text">{standard_text}</div></div>'
+            '<div class="result-v2-advice-panel improved">'
+            '<div class="result-v2-advice-panel-head">改善後のアドバイス</div>'
+            f'<div class="result-v2-advice-panel-text">{improved_text}</div></div>'
+            '</div>'
+            '<div class="result-v2-note">同じ写真・同じ標準AIの判定結果で、アドバイスだけを比較しています。'
+            '表示される内容が同じ場合は、変更した分類が今回の上位アドバイスに含まれていない可能性があります。'
+            'AIの診断は参考情報です。実際の作物も確認してください。</div>'
+            '</div>', unsafe_allow_html=True,
+        )
+    else:
+        st.markdown(
+            '<div class="result-v2-advice"><div class="result-v2-advice-title">💡 今日のアドバイス</div>'
+            f'<div class="result-v2-advice-content">{escape(active_advice)}</div>'
+            '<div class="result-v2-note">ⓘ AIの診断結果は参考情報です。実際の作物の状態や栽培記録も確認してください。</div>'
+            '</div>', unsafe_allow_html=True,
+        )
 
     st.markdown('<div class="result-v2-memo-title">📝 観察メモ</div>', unsafe_allow_html=True)
     st.markdown('<div class="result-v2-memo-help">気づいたことや、実際に観察したようすを記録しましょう。</div>', unsafe_allow_html=True)
