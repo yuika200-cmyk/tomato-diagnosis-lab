@@ -488,29 +488,26 @@ def _choose():
 
 
 def _show_diagnose_saved():
-    """Select an owned saved program, including registered-model programs."""
+    """Select one of the user's saved standard-model programs for a real diagnosis."""
     st.markdown('<div class="pi-title">保存したプログラムで診断する</div>', unsafe_allow_html=True)
     st.caption("使用するプログラムを選んで、ミニトマトの写真を診断しましょう。")
     rows, error = _my_programs()
     if error:
         st.warning(error)
         return
-    eligible = [r for r in rows if r.get("id") and r.get("category") in ("全体", "葉", "実")
-                and (r.get("model_identity") == "standard:" + str(r.get("category"))
-                     or (r.get("model_source") == "registered"
-                         and str(r.get("model_identity") or "").startswith("registered:")
-                         and str(r.get("model_registration_id") or "") ==
-                             str(r.get("model_identity") or "").split(":",1)[1]))]
+    eligible = [r for r in rows if r.get("id") and r.get("model_source") == "standard"
+                and r.get("category") in ("全体", "葉", "実")
+                and r.get("model_identity") == "standard:" + str(r.get("category"))]
     eligible.sort(key=lambda r: str(r.get("created_at") or ""), reverse=True)
     if not eligible:
-        st.info("診断に使用できる保存済みプログラムはまだありません。プログラムを改善して保存してください。")
+        st.info("診断に使用できる保存済みプログラムはまだありません。標準モデルのプログラムを改善して保存してください。")
         return
     options = {str(r["id"]): r for r in eligible}
     choice = st.selectbox(
         "診断で使用するプログラム",
         list(options),
         format_func=lambda k: str(options[k].get("name") or "名称未設定") + "（" +
-            ("改善AI" if options[k].get("model_source")=="registered" else "標準AI") + "・" + str(options[k].get("category")) + "／" +
+            str(options[k].get("category")) + "／" +
             _format_saved_datetime(options[k].get("created_at")) + "）",
         key="pi_diagnosis_saved_choice",
     )
@@ -526,7 +523,7 @@ def _show_diagnose_saved():
         st.session_state["page"] = "diagnosis_upload"
         st.session_state["force_scroll_top"] = True
         st.rerun()
-    st.caption("登録済みの改善AIモデルも使用できます。分類名に対応するアドバイスを表示します。")
+    st.caption("現在は標準AIモデル用の保存プログラムに対応しています。登録した改善AIモデルそのものを使う診断は未対応です。")
 
 
 def _format_saved_datetime(value):
@@ -595,8 +592,6 @@ def _show_saved():
                 st.rerun()
             if not is_open:
                 continue
-            import program_evaluation
-            program_evaluation.history_section(row_id)
             st.markdown("**保存したPythonプログラム**")
             st.code(str(row.get("code") or "# 保存したコードはありません"), language="python")
             mapping = row.get("advice_map") or {}
@@ -636,6 +631,17 @@ def _show_saved():
                 st.rerun()
 
             st.divider()
+            if row.get("model_source") == "standard" and row.get("model_identity") == f"standard:{category}":
+                if st.button("🌱 このプログラムを使って診断する", type="primary",
+                             use_container_width=True, key=f"pi_diagnose_saved_{row_id}"):
+                    # ID だけ保持し、診断時にログイン済みの本人の DB から再取得する。
+                    st.session_state["diagnosis_program_id"] = row_id
+                    st.session_state["page"] = "diagnosis_upload"
+                    st.session_state["force_scroll_top"] = True
+                    st.rerun()
+            else:
+                st.caption("このプログラムは登録済みAIモデル用です。モデル自体を使う診断への接続は今後対応します。")
+
             with st.expander("このプログラムを削除する", expanded=False):
                 st.warning("削除したプログラムは元に戻せません。")
                 with st.form(key=f"pi_delete_form_{row_id}"):
@@ -728,36 +734,11 @@ def _registered_labels(model_url):
 
 
 def _select_advice_model():
+    """プログラム改善ではアプリ標準の判定モデルを使用する。"""
     st.markdown('<div class="pi-step"><span class="pi-circle">1</span>改善するモデルを選ぼう</div>', unsafe_allow_html=True)
-    source = st.radio("使用するモデル", ["標準モデル", "改善したモデル"], horizontal=True,
-                      key="pi_advice_source")
     category = st.radio("モデルの種類", ["全体", "葉", "実"], horizontal=True,
                         key="pi_advice_category")
-    if source == "標準モデル":
-        return ("standard:" + category, category, list(ADVICE[category]), ADVICE[category])
-
-    models, error = _registered_models(category)
-    if error:
-        st.warning(error)
-        return None
-    if not models:
-        st.info(f"登録済みの{category}モデルがありません。「AIモデルを登録する」で登録すると選べます。")
-        return None
-    by_id = {str(m["id"]): m for m in models}
-    model_id = st.selectbox("登録済みの改善モデル", list(by_id),
-                            format_func=lambda mid: str(by_id[mid].get("name") or "名称未設定"),
-                            key="pi_registered_model_id")
-    if not model_id:
-        return None
-    selected = by_id[model_id]
-    try:
-        labels = _registered_labels(selected.get("model_url"))
-    except ValueError as exc:
-        st.error(str(exc))
-        return None
-    st.caption(f"選択中：{selected.get('name', '')} ／ 分類 {len(labels)}件（登録モデルから取得）")
-    defaults = {name: ADVICE[category].get(name, "この診断結果に合うアドバイスを入力してください。") for name in labels}
-    return ("registered:" + model_id, category, labels, defaults)
+    return ("standard:" + category, category, list(ADVICE[category]), ADVICE[category])
 
 
 def _show_advice():
@@ -894,38 +875,14 @@ def _validate_and_run_code(code, variable, test_value):
 
 
 def _show_conditions():
-    """② 条件分岐は、初期コード入りの単一エディタで自由に編集する。"""
+    """② 標準モデルの分類を使って条件分岐と助言を編集する。"""
     st.markdown('<div class="pi-title">アドバイスの仕組みを改善する</div>', unsafe_allow_html=True)
     st.markdown('<div class="pi-step"><span class="pi-circle">1</span>改善するモデルを選ぼう</div>', unsafe_allow_html=True)
-    source = st.radio("使用するモデル", ["標準モデル", "改善したモデル"],
-                      horizontal=True, key="pi_condition_source")
-    model = st.radio("モデルの種類", ["全体", "葉", "実"],
-                     horizontal=True, key="pi_condition_category")
+    model = st.radio("モデルの種類", ["全体", "葉", "実"], horizontal=True,
+                     key="pi_condition_category")
     identity = "standard:" + model
     defaults = ADVICE[model]
-    if source == "改善したモデル":
-        models, error = _registered_models(model)
-        if error:
-            st.warning(error)
-            return
-        if not models:
-            st.info("この種類の登録モデルがありません。先にモデルを登録してください。")
-            return
-        by_id = {str(item["id"]): item for item in models}
-        selected_id = st.selectbox("登録済みの改善モデル", list(by_id),
-            format_func=lambda mid: str(by_id[mid].get("name") or "名称未設定"),
-            key="pi_cond_registered_id")
-        if not selected_id:
-            return
-        try:
-            labels = _registered_labels(by_id[selected_id].get("model_url"))
-        except ValueError as exc:
-            st.error(str(exc))
-            return
-        identity = "registered:" + selected_id
-        defaults = {label: ADVICE[model].get(label, "栽培状況を確認しましょう。") for label in labels}
-    else:
-        labels = list(ADVICE[model])
+    labels = list(defaults)
     variable = {"全体": "whole_result", "葉": "leaf_result", "実": "fruit_result"}[model]
     st.markdown('<div class="pi-step"><span class="pi-circle">2</span>プログラムを書き換えよう</div>', unsafe_allow_html=True)
     st.caption("条件とアドバイスを編集できます。")

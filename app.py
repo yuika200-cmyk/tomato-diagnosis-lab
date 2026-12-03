@@ -3986,7 +3986,12 @@ elif st.session_state.page == "model_improve":
       [class*="st-key-model_menu_"] [data-testid="stVerticalBlock"] {gap:.6rem !important;}
       [class*="st-key-model_menu_"] button[kind="primary"] {font-size:.86rem !important;white-space:normal !important;min-height:2.9rem !important;background:#3D8162 !important;border-color:#3D8162 !important;color:#fff !important;font-weight:700 !important;}
       [class*="st-key-model_menu_"] button[kind="primary"]:hover {background:#326B51 !important;border-color:#326B51 !important;}
-      [class*="st-key-model_secondary_"] button {border-color:#C7D9CC !important;color:#3D8162 !important;font-size:.91rem !important;}
+      [class*="st-key-model_secondary_"] button {background:#FFFFFF !important;background-image:none !important;border:1px solid #C7D9CC !important;color:#215B40 !important;font-size:.91rem !important;opacity:1 !important;box-shadow:none !important;}
+      [class*="st-key-model_secondary_"] button:hover {background:#F0F8F2 !important;color:#184B34 !important;}
+      [class*="st-key-model_secondary_"] button p,
+      [class*="st-key-model_secondary_"] button span {color:#215B40 !important;opacity:1 !important;-webkit-text-fill-color:#215B40 !important;}
+      [class*="st-key-model_secondary_"] button:hover p,
+      [class*="st-key-model_secondary_"] button:hover span {color:#184B34 !important;-webkit-text-fill-color:#184B34 !important;}
       /* .tm ファイル入力：写真アップロード用の全体CSSをこのページだけ補正 */
       div[data-testid="stMainBlockContainer"]:has(.model-improve-marker) [data-testid="stFileUploaderDropzone"]::before {content:"編集用データ（.tm）を選択してください" !important;font-size:14px !important;font-weight:700 !important;}
       div[data-testid="stMainBlockContainer"]:has(.model-improve-marker) [data-testid="stFileUploaderDropzone"]::after {content:".tm形式対応" !important;font-size:12px !important;}
@@ -4188,7 +4193,7 @@ elif st.session_state.page == "training_gallery":
 elif st.session_state.page == "bulk_classifier":
     bulk_classifier.show(load_tm_model, load_tm_labels)
 # モデル登録・比較診断には各画面に戻るボタンがあるため重複表示しない。
-if st.session_state.page not in ("model_registry", "public_models", "registered_model_diagnosis", "model_project_share"):
+if st.session_state.page not in ("model_registry", "public_models", "registered_model_diagnosis", "model_project_share", "model_improve", "program_improvement"):
     # ログイン中のマイページには専用の「ホーム画面に戻る」がある。
     if not (st.session_state.page == "account" and history_cloud.user() is not None):
         bottom_back_button()
